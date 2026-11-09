@@ -1,0 +1,63 @@
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: #09090b;
+  font-family: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #3f3f46;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #52525b;
+}
+
+.prose-chat h3 {
+  @apply mb-3 mt-0 text-base font-semibold text-amber-200;
+}
+
+.prose-chat p {
+  @apply mb-3 leading-relaxed text-zinc-100 last:mb-0;
+}
+
+.prose-chat ul {
+  @apply mb-3 list-disc space-y-2 pl-5 text-zinc-100;
+}
+
+.prose-chat strong {
+  @apply font-semibold text-zinc-50;
+}
+
+.correction-block {
+  @apply mb-4 border-l-4 border-amber-500 bg-amber-950/30 p-4 rounded-r-md;
+}
+
+.correction-block h3 {
+  @apply mb-3 text-amber-200;
+}

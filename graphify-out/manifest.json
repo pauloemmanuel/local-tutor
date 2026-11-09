@@ -1,0 +1,74 @@
+{
+  "package.json": {
+    "mtime": 1794234483.6502814,
+    "seen": 1794234749.741445,
+    "ast_hash": "8cf215ecafd641cf48e639967878850c",
+    "semantic_hash": "8cf215ecafd641cf48e639967878850c"
+  },
+  "postcss.config.js": {
+    "mtime": 1794234488.3144727,
+    "seen": 1794234749.741448,
+    "ast_hash": "c735540bb63936a123bc867d950c9f69",
+    "semantic_hash": "c735540bb63936a123bc867d950c9f69"
+  },
+  "src/App.jsx": {
+    "mtime": 1794234570.2342074,
+    "seen": 1794234749.7414489,
+    "ast_hash": "d04bf05ac14292a6ae59328e36b83070",
+    "semantic_hash": "d04bf05ac14292a6ae59328e36b83070"
+  },
+  "src/hooks/useAudioRecorder.js": {
+    "mtime": 1794234503.1216407,
+    "seen": 1794234749.7414489,
+    "ast_hash": "fb8921e64eaae21b043bc06f8c026ead",
+    "semantic_hash": "fb8921e64eaae21b043bc06f8c026ead"
+  },
+  "src/main.jsx": {
+    "mtime": 1794234494.8375719,
+    "seen": 1794234749.74145,
+    "ast_hash": "0cee70ab9e946a12611722ddfbe1749b",
+    "semantic_hash": "0cee70ab9e946a12611722ddfbe1749b"
+  },
+  "src/services/aiService.js": {
+    "mtime": 1794234508.3034604,
+    "seen": 1794234749.74145,
+    "ast_hash": "5d14ba87b62a0504680faaa9c40f11c9",
+    "semantic_hash": "5d14ba87b62a0504680faaa9c40f11c9"
+  },
+  "tailwind.config.js": {
+    "mtime": 1794234491.1750135,
+    "seen": 1794234749.741451,
+    "ast_hash": "4cc52d9fac46e993a895cc06df6f5cc6",
+    "semantic_hash": "4cc52d9fac46e993a895cc06df6f5cc6"
+  },
+  "vite.config.js": {
+    "mtime": 1794234485.3887959,
+    "seen": 1794234749.741451,
+    "ast_hash": "44551c8eaeef42e9f804537a81e2d72a",
+    "semantic_hash": "44551c8eaeef42e9f804537a81e2d72a"
+  },
+  "CLAUDE.md": {
+    "mtime": 1794234617.2080727,
+    "seen": 1794234749.741452,
+    "ast_hash": "5d3d9e6e1f35ad85b326343835fde4d4",
+    "semantic_hash": "5d3d9e6e1f35ad85b326343835fde4d4"
+  },
+  "README.md": {
+    "mtime": 1794234613.0383878,
+    "seen": 1794234749.741452,
+    "ast_hash": "f3b9f8a5846ffebea76e151cb13de247",
+    "semantic_hash": "f3b9f8a5846ffebea76e151cb13de247"
+  },
+  "index.html": {
+    "mtime": 1794234487.672006,
+    "seen": 1794234749.741452,
+    "ast_hash": "9ac61de0fe4f1a39f949f01fbe7b19ae",
+    "semantic_hash": "9ac61de0fe4f1a39f949f01fbe7b19ae"
+  },
+  "public/favicon.svg": {
+    "mtime": 1794234492.865553,
+    "seen": 1794234749.7414532,
+    "ast_hash": "5741928d0f6ecf2fc4996eaceaa881e5",
+    "semantic_hash": "5741928d0f6ecf2fc4996eaceaa881e5"
+  }
+}

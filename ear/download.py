@@ -7,12 +7,9 @@ os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
 
 from huggingface_hub import model_info, snapshot_download
 
-import teacher
-import voice
+import models
 
-# Chatterbox takes the tokenizer of its reference voice from another repo. Kokoro only uses its own.
-REPOS = ("facebook/wav2vec2-lv-60-espeak-cv-ft", "mlx-community/whisper-large-v3-turbo", teacher.MODEL, voice.EXPRESSIVE,
-         "mlx-community/S3TokenizerV2", voice.LIGHT)
+REPOS = models.repos(models.current, models.TEACHER)
 DONE = ".complete"  # written inside a snapshot when all of it arrived: an interrupted download also leaves a snapshot
 
 
@@ -39,5 +36,6 @@ def ensure(repo):
 
 
 if __name__ == "__main__":
+    print(models.summary(), flush=True)
     for name in REPOS:
         ensure(name)

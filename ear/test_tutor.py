@@ -15,6 +15,8 @@ from pathlib import Path
 from unittest import mock
 
 os.environ["ENGLISH_DIR"] = tempfile.mkdtemp()
+os.environ["TUTOR_SIZE"] = "full"  # the same tests on every Mac
+os.environ.pop("TUTOR_MODEL", None)
 
 import numpy as np
 
@@ -22,6 +24,7 @@ import course
 import download
 import level
 import memory
+import models
 import picture
 import store
 import teacher
@@ -114,6 +117,15 @@ class Pictures(Files):
             self.assertEqual(len(set(things)), 20)
             self.assertIn(thing, picture.fallback({"title": title})["props"])
 
+    def test_the_big_thing_is_the_closest_to_the_lesson(self):
+        plan = lambda *props: {**SCENE, "props": list(props)}
+        self.assertEqual(picture.scene(plan("baby", "Soccer ball", "ghost"))["props"], ["stroller", "ball"])
+        hotel = {"title": "A problem with the hotel booking", "situation": "They cannot find your reservation."}
+        self.assertEqual(picture._sharpen(plan("document", "key"), hotel)["props"], ["bed", "key", "document"])
+        self.assertEqual(picture._sharpen(plan("laptop", "coffee"), {"title": "Hello"})["props"], ["laptop", "coffee"])
+        shirt = {"title": "Return a shirt", "situation": "It is too small, and you want another size."}
+        self.assertEqual(picture._sharpen(plan("airplane", "suitcase", "shirt"), shirt)["props"], ["shirt"])  # copied from an example
+
     def test_notes_help_the_picture_without_private_details(self):
         store.add_notes("weekend", ["Plays guitar with Ana every weekend", "Sees a doctor about his guitar arm", "Has a dog",
                                     "Guitar teacher lives at 12 Main Street"])
@@ -158,7 +170,7 @@ class Pictures(Files):
     def test_a_new_lesson_appears_with_its_picture(self):
         id, seen, stop = self.write()
         self.assertEqual(seen, [[1, 0]])
-        self.assertEqual(stop["picture"]["props"], ["lock", "server"])
+        self.assertEqual(stop["picture"]["props"], ["suitcase", "lock", "server"])
         self.assertEqual(store.personal_lessons()[0]["picture"], stop["picture"])
         _, _, other = self.write(fails=ValueError("bad"))
         self.assertEqual(other["picture"]["props"][0], "bed")
@@ -480,8 +492,10 @@ class Room(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
+    SIZE = {"teacher": 3.0, "transcriber": 1.6, "ear": 1.3}
+
     def free(self):
-        size = {"teacher": 3.0, "transcriber": 1.6, "ear": 1.3, "voice": 1.35 if self.server.expressive else 0.35}
+        size = {**self.SIZE, "voice": 1.35 if self.server.expressive else 0.35}
         return self.base - sum(size[m] for m, s in self.server.status.items() if s == "ready")
 
     def warm(self, name, *_):
@@ -565,6 +579,91 @@ class Room(unittest.TestCase):
         self.base = 3.9
         self.assertEqual(self.ask("ear", "teacher"), [None, 409])
         self.assertEqual(self.loaded(), set())
+
+
+class SmallRoom(Room):
+    """The same behavior with the small models, on a Mac with 8 GB. The sizes are those of the files, not measured."""
+
+    SIZE = {"teacher": 1.75, "transcriber": 0.46, "ear": 1.3}
+
+    def setUp(self):
+        super().setUp()
+        small = models.SIZES["small"]
+        for patch in (mock.patch.object(models, "current", small), mock.patch.object(self.server, "NEEDS_GB", small.needs),
+                      mock.patch.object(self.server, "CALL_GB", small.call)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_a_call_and_the_ear_never_share_the_memory(self):
+        call = {"teacher", "transcriber", "light"}
+        for free in (2.7, 3, 4, 20):  # with 20 there is room for all, and the rule is the same
+            with self.subTest(free=free):
+                self.server.status.update(dict.fromkeys(self.server.status, "asleep"))
+                self.base = free
+                self.assertEqual(self.ask(["transcriber", "teacher", "voice"], *["transcriber", "teacher", "voice"] * 3), [None] * 10)
+                self.assertEqual((self.loaded(), self.lost), (call, []))
+                self.assertEqual(self.ask("ear"), [None])
+                self.assertEqual(self.loaded(), {"ear"})
+                self.assertEqual(self.ask("teacher"), [None])
+                self.assertEqual(self.loaded(), {"teacher"})
+                self.lost.clear()
+
+    def test_the_end_of_the_level_test_always_gets_the_teacher(self):
+        self.base = 2.7
+        self.assertEqual(self.ask("voice", "ear", "transcriber", "teacher"), [None] * 4)
+        self.assertIn("teacher", self.loaded())
+
+    def test_refused_only_with_everything_else_unloaded(self):
+        self.base = 2.2
+        self.assertEqual(self.ask("ear", "teacher"), [None, 409])
+        self.assertEqual(self.loaded(), set())
+
+    # These are about the expressive voice and the margins of the full size.
+    test_a_call_with_5_6_and_7_and_a_half_gb = None
+    test_the_voice_gets_light_before_a_call_loses_a_model = None
+    test_a_call_right_after_the_test_gets_the_teacher_and_then_stays_still = None
+    test_an_old_call_does_not_protect_its_models = None
+    test_outside_a_call_the_transcriber_keeps_its_margin = None
+
+
+class Sizes(unittest.TestCase):
+    def test_the_memory_of_the_mac_or_the_user_decides(self):
+        for memory_gb, asked, name in ((8, "", "small"), (15.9, "", "small"), (16, "", "full"), (24, "", "full"),
+                                       (8, "full", "full"), (24, "small", "small")):
+            with self.subTest(memory=memory_gb, asked=asked):
+                self.assertEqual(models.choose(memory_gb, asked)[0].name, name)
+
+    def test_an_invalid_size_says_what_is_valid(self):
+        with self.assertRaises(SystemExit) as stopped:
+            models.choose(8, "tiny")
+        self.assertRegex(str(stopped.exception), 'tiny.*"full" or "small"')
+
+    def start(self, **env):
+        """What a new process chooses."""
+        import subprocess
+        import sys
+
+        clean = {k: v for k, v in os.environ.items() if not k.startswith("TUTOR_")}
+        code = "import download, models, teacher; print(models.summary()); print(teacher.MODEL, *download.REPOS)"
+        return subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parent, env={**clean, **env}, capture_output=True, text=True)
+
+    def test_each_size_downloads_only_what_it_uses(self):
+        for size, total, extra in (("full", "7.2 GB", True), ("small", "3.9 GB", False)):
+            out = self.start(TUTOR_SIZE=size).stdout
+            self.assertIn(f"{total}, downloaded", out)
+            self.assertEqual((models.EXPRESSIVE in out, models.TOKENIZER in out), (extra, extra))
+        self.assertIn("Not tested on a real 8 GB Mac", out)
+
+    def test_tutor_model_changes_only_the_teacher(self):
+        out = self.start(TUTOR_SIZE="small", TUTOR_MODEL="me/mine").stdout
+        self.assertIn("2.1 GB plus me/mine", out)
+        self.assertIn(models.SIZES["small"].transcriber, out)
+        self.assertNotIn("Qwen", out)
+
+    def test_an_invalid_size_stops_the_start_without_a_traceback(self):
+        run = self.start(TUTOR_SIZE="tiny")
+        self.assertEqual(run.returncode, 1)
+        self.assertNotIn("Traceback", run.stderr)
 
 
 class Unloading(unittest.TestCase):

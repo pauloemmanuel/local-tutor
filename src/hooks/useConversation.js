@@ -37,6 +37,7 @@ export function useConversation({ messages, setMessages, context, onProblem }) {
   const holding = useRef(false); // the teacher keeps the floor until the end of this message, and asks for it once
   const again = useRef(false);
   const sinceStop = useRef(9);
+  const stopping = useRef(false); // this message stops the student: the drawing of the teacher shows it
   const nudged = useRef(false);
   const quiet = useRef(0); // since when nobody says a word. A noise does not count
   const queue = useRef(Promise.resolve());
@@ -98,8 +99,9 @@ export function useConversation({ messages, setMessages, context, onProblem }) {
     if (voice.current === mine) rest();
   };
 
-  const answer = (content, hold) => {
+  const answer = (content, hold, stops = false) => {
     turn.current = null;
+    stopping.current = stops;
     quiet.current = Date.now();
     change((all) => [...all, { id: crypto.randomUUID(), role: 'assistant', content }]);
     speak(content, hold);
@@ -130,7 +132,7 @@ export function useConversation({ messages, setMessages, context, onProblem }) {
   };
   const stopStudent = (words) => {
     sinceStop.current = 0;
-    answer(words, true);
+    answer(words, true, true);
   };
 
   /** Transcribe what waits, in order. What fails stays there, so the next try or the next pause takes it. */
@@ -333,5 +335,5 @@ export function useConversation({ messages, setMessages, context, onProblem }) {
   }, [phase]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const reset = () => { turn.current = null; hush(); mic.drop(); change(() => []); rest(); };
-  return { phase, isOpen: mic.isOpen, meter: mic.meter, open, close, closeMic, send, begin, hush: () => { hush(); if (now.current === 'speaking') rest(); }, reset };
+  return { phase, stopping: stopping.current, isOpen: mic.isOpen, meter: mic.meter, open, close, closeMic, send, begin, hush: () => { hush(); if (now.current === 'speaking') rest(); }, reset };
 }

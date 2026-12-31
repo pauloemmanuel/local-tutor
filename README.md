@@ -5,10 +5,10 @@
   </picture>
 </p>
 
-<h3 align="center">Speak English for work, with a tutor who listens, corrects you and never leaves your Mac.</h3>
+<h3 align="center">Speak English for work.<br>Your tutor listens, corrects you and never leaves your Mac.</h3>
 
 <p align="center">
-  Talk by voice, see your mistakes while you speak, and fix the sounds that are hard for Brazilians.<br>
+  Talk by voice, see your mistakes corrected on the screen, and fix the sounds that are hard for Brazilians.<br>
   Made for Portuguese speakers. After the first download, it works offline.
 </p>
 
@@ -50,17 +50,72 @@
 - **Faça lições de 15 minutos** com situações reais de trabalho. O professor também escreve lições novas a partir dos seus erros.
 - **Acompanhe seu nível**, de A1 a C1. É uma estimativa, não um certificado.
 
-Tudo roda no seu Mac com Apple Silicon. Depois do primeiro download (cerca de 7 GB de modelos), funciona sem internet. Para começar, instale Node.js 20+, `uv` e `ffmpeg`, clone o projeto e rode `./start.sh`.
+Tudo roda no seu Mac com Apple Silicon. Depois do primeiro download, funciona sem internet.
+
+**Qual versão o seu Mac recebe?** Com 16 GB de memória ou mais, a completa (7,2 GB de download). Com 8 GB, a pequena (3,9 GB), com modelos menores. A escolha é automática. A completa foi testada só em um Mac de 24 GB; os modelos da pequena ainda não foram executados, nem houve teste em um Mac real de 8 GB.
+
+**Para instalar:** copie o prompt de [Quick start](#quick-start) e cole no Claude Code, no Cursor ou em outro agente de código. Ele confere o seu Mac, pergunta antes de instalar qualquer coisa e abre o app. O prompt está em inglês, mas o agente pode responder em português.
 
 </details>
 
-## Why it exists
-
-Many Brazilian professionals read English every day and still freeze in a meeting. Speaking is what needs practice, and practice needs somebody patient who corrects you. Local Tutor gives you that on your own computer: no account, no subscription, and no recording of your voice sent to a server.
-
 ## Quick start
 
-You need a Mac with Apple Silicon, Node.js 20+, [`uv`](https://docs.astral.sh/uv/) and `ffmpeg`.
+### Copy this prompt to set it up
+
+Paste it into Claude Code, Cursor or another coding agent on your Mac. It checks your Mac, asks before it installs anything, and starts the app.
+
+```text
+Set up Local Tutor on this Mac: https://github.com/pauloemmanuel/local-tutor
+Go step by step, and stop to ask me if a check fails.
+
+1. Check for macOS on Apple Silicon (`sysctl -n hw.optional.arm64` prints 1). Read the memory
+   (`sysctl -n hw.memsize`, in bytes) and tell me in one line which version my Mac gets:
+   - 16 GB or more: full, 7.2 GB to download, 12 GB of free disk space.
+   - From 8 GB to less than 16 GB: small, 3.9 GB to download, 8 GB of free disk space. Say
+     that it has a simpler teacher, that its models have not been run yet and nobody tried
+     it on a real 8 GB Mac, and that I should close heavy apps first.
+   - Less than 8 GB: stop and explain that the models do not fit.
+   Let me choose the other version, then check the free disk space for my choice.
+2. Check git, Node.js 20 or newer, uv and ffmpeg. Tell me what is missing, and ask me before
+   you install it with Homebrew. If Homebrew is missing, stop and send me to
+   https://brew.sh.
+3. Clone the repository into ./local-tutor and work inside that folder. If it is already
+   there, use it as it is. Never delete or overwrite anything.
+4. Run `lsof -nP -iTCP:3000 -sTCP:LISTEN`. If another program uses port 3000, do not stop
+   it: use 3001 instead of 3000 in every step below.
+5. Start the app in the background, because it keeps running, and note its PID:
+   PORT=3000 nohup ./start.sh > /tmp/local-tutor.log 2>&1 & echo $!
+   Only if I chose the other version, put TUTOR_SIZE=small or TUTOR_SIZE=full before PORT.
+6. Tell me the size of the first download. Follow the log, and wait until
+   http://localhost:3000/api/state answers. If the process stops or the log shows an
+   error, show it to me. The same command continues an interrupted download.
+7. Run the quick tests: `ear/.venv/bin/python -m unittest discover -s ear`
+8. Tell me to open http://localhost:3000, allow the microphone and take the level test.
+   Explain how to stop the app now (`kill` and the PID) and how to use it later
+   (`./start.sh` in this folder, with the same TUTOR_SIZE if I chose one, Ctrl+C to stop).
+
+Rules: no sudo, and no scripts piped from the internet. Outside the folder, change only
+Homebrew packages, the package and model caches, that log file, and ~/english, where the app
+keeps my progress.
+```
+
+#### Which version will my Mac get?
+
+| Your Mac | Version | Teacher | Transcriber | Voice | Download | Status |
+| --- | --- | --- | --- | --- | --- | --- |
+| 16 GB or more | **Full** | Qwen3.5 4B | Whisper turbo | Expressive and light | 7.2 GB | Tested on 24 GB, expected to run on 16 GB |
+| 8 GB | **Small** | Qwen3.5 2B | Whisper turbo, compressed | Light | 3.9 GB | Experimental |
+
+The app reads your memory and chooses. To choose yourself, use `TUTOR_SIZE=small ./start.sh` or `TUTOR_SIZE=full ./start.sh`.
+
+> [!NOTE]
+> The full version was tested on one machine, an M5 Pro with 24 GB. The small version is made to fit in 8 GB, but its models have not been run yet, and there was no real 8 GB Mac to test on.
+
+<details>
+<summary><b>Set it up by hand</b></summary>
+<br>
+
+You need a Mac with Apple Silicon, 12 GB of free disk space (8 GB for the small version), Node.js 20+, [`uv`](https://docs.astral.sh/uv/) and `ffmpeg`.
 
 ```bash
 brew install node uv ffmpeg     # only what you do not have yet
@@ -70,10 +125,13 @@ cd local-tutor
 ./start.sh
 ```
 
-The first start installs the dependencies and downloads about 7 GB of models. Then it opens **http://localhost:3000**. Allow the microphone, take the level test, and start talking. Stop it with <kbd>Ctrl</kbd>+<kbd>C</kbd>.
+The first start installs the dependencies and downloads the models: 7.2 GB, or 3.9 GB for the small version. Then it opens **http://localhost:3000**. Allow the microphone, take the level test, and start talking. Stop it with <kbd>Ctrl</kbd>+<kbd>C</kbd>. If port 3000 is busy, use `PORT=3001 ./start.sh`.
 
-> [!NOTE]
-> Tested on one machine: a Mac with an M5 Pro and 24 GB of memory. Other Macs are not verified yet. See [how much memory it needs](#models-and-memory).
+</details>
+
+## Why it exists
+
+Many Brazilian professionals read English every day and still freeze in a meeting. Speaking is what needs practice, and practice needs somebody patient who corrects you. Local Tutor gives you that on your own computer: no account, no subscription, and no recording of your voice sent to a server.
 
 ## What you can do
 
@@ -148,10 +206,12 @@ Your level by skill, the score of each lesson, this week against last week, and 
 
 ### Lessons from real work situations
 
+<p>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/lessons-dark.webp">
   <img src="docs/images/lessons-light.webp" width="100%" alt="The lessons page: the next lesson, 'Present a demo to a client', and a list of illustrated lessons with their scores.">
 </picture>
+</p>
 
 Twelve handwritten lessons, from *Introduce yourself to the team* to *Negotiate an offer*. Each one takes about 15 minutes and has five parts: listening, vocabulary, grammar, speaking and a live conversation. When you have made mistakes before, the lesson starts with up to three of them.
 
@@ -159,10 +219,12 @@ After every third lesson, the tutor writes a new one around your most frequent r
 
 ### Every new lesson gets its own picture
 
+<p>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/lesson-scenes-dark.webp">
   <img src="docs/images/lesson-scenes-light.webp" width="100%" alt="Twelve sample scenes in one drawing style: a hotel desk, a demo, a night incident, a team dinner, a raise, a video call, a cancelled flight, a release and more.">
 </picture>
+</p>
 
 There is no image model here. The local language model reads the lesson and chooses the scene: the layout, the people, the objects and the color. The app then draws it as SVG with its own drawing kit. The scenes above are samples made with that kit.
 
@@ -173,7 +235,7 @@ flowchart LR
     YOU(["<b>You speak</b>"])
     STT["<b>Transcriber</b><br/>Whisper"]
     FIX["<b>Corrections</b><br/>on the screen"]
-    LLM["<b>Teacher</b><br/>Qwen, 4B"]
+    LLM["<b>Teacher</b><br/>Qwen"]
     MEM[("<b>Graph memory</b><br/>notes and lessons")]
     TTS["<b>Voice</b><br/>Chatterbox, Kokoro"]
     HEAR(["<b>You hear<br/>the answer</b>"])
@@ -205,19 +267,23 @@ Everything in this diagram runs on your Mac: a React page, a FastAPI server on `
 
 ### Models and memory
 
-| Part | Model | In memory | Free memory to start |
+The full version:
+
+| Part | Model | Memory in use, about | Free memory to start |
 | --- | --- | --- | --- |
-| Teacher | [`Qwen3.5-4B-MLX-4bit`](https://huggingface.co/mlx-community/Qwen3.5-4B-MLX-4bit) | about 3 GB | 4.5 GB |
-| Transcriber | [`whisper-large-v3-turbo`](https://huggingface.co/mlx-community/whisper-large-v3-turbo) | about 1.6 GB | 2.5 GB |
-| Pronunciation ear | [`wav2vec2-lv-60-espeak-cv-ft`](https://huggingface.co/facebook/wav2vec2-lv-60-espeak-cv-ft), with OpenPronounce and our own comparison | about 1.5 GB | 2.5 GB |
-| English voice | [`chatterbox-turbo-4bit`](https://huggingface.co/mlx-community/chatterbox-turbo-4bit) | about 1 GB | 2.2 GB |
-| Portuguese, second speaker and slow speech | [`Kokoro-82M-bf16`](https://huggingface.co/mlx-community/Kokoro-82M-bf16) | about 0.4 GB | 1 GB |
+| Teacher | [`Qwen3.5-4B-MLX-4bit`](https://huggingface.co/mlx-community/Qwen3.5-4B-MLX-4bit) | 3 GB | 4.5 GB |
+| Transcriber | [`whisper-large-v3-turbo`](https://huggingface.co/mlx-community/whisper-large-v3-turbo) | 1.6 GB | 2.5 GB |
+| Pronunciation ear | [`wav2vec2-lv-60-espeak-cv-ft`](https://huggingface.co/facebook/wav2vec2-lv-60-espeak-cv-ft), with OpenPronounce and our own comparison | 1.5 GB | 2.5 GB |
+| English voice | [`chatterbox-turbo-4bit`](https://huggingface.co/mlx-community/chatterbox-turbo-4bit) | 1 GB | 2.2 GB |
+| Portuguese, second speaker and slow speech | [`Kokoro-82M-bf16`](https://huggingface.co/mlx-community/Kokoro-82M-bf16) | 0.4 GB | 1 GB |
+
+The small version uses [`Qwen3.5-2B-MLX-4bit`](https://huggingface.co/mlx-community/Qwen3.5-2B-MLX-4bit), [`whisper-large-v3-turbo-q4`](https://huggingface.co/mlx-community/whisper-large-v3-turbo-q4), the same pronunciation ear and only the Kokoro voice. The ear loads alone, in place of the other models. Its memory limits are estimates, not measurements: 2.3 GB free to start the teacher, for example.
 
 The app is careful with your memory and your SSD:
 
 - Models load only when needed, and leave after 10 minutes without use.
 - Before it loads a model, it checks the free memory. If there is not enough, it unloads its own idle models first. If that does not help, the page tells you, instead of pushing the Mac into swap.
-- When memory is short, the light voice speaks for everybody. In a call with the teacher already loaded, the transcriber and the light voice can start with less: 1.6 GB and 0.35 GB.
+- When memory is short, the light voice speaks for everybody. In a call with the teacher already loaded, the transcriber and the light voice can start with less: 1.6 GB and 0.35 GB in the full version.
 - A bar at the bottom shows memory, swap, CPU and SSD writes. Open it to see which apps use the most memory.
 
 <details>
@@ -276,7 +342,8 @@ Set them as environment variables, for example `PORT=3001 ./start.sh`.
 | `PORT` | `3000` | Port of the page |
 | `ENGLISH_DIR` | `~/english` | Folder with your files |
 | `TUTOR_IDLE_MINUTES` | `10` | Minutes without use before the models leave memory |
-| `TUTOR_MODEL` | `mlx-community/Qwen3.5-4B-MLX-4bit` | Teacher model. `mlx-community/Qwen3.5-9B-MLX-4bit` is better, but uses about 6 GB. The memory check still uses the numbers of the 4B model |
+| `TUTOR_SIZE` | by memory | `full` or `small`. Without it, a Mac with less than 16 GB gets the small version |
+| `TUTOR_MODEL` | from the size | Teacher model. `mlx-community/Qwen3.5-9B-MLX-4bit` is better, but uses about 6 GB. The memory check still uses the numbers of the chosen size |
 
 ## Development
 
@@ -293,6 +360,7 @@ ear/.venv/bin/python ear/practice.py                 # pronunciation practice in
 ```text
 ear/                  Python: the server and the models
   server.py           API, model loading, memory check
+  models.py           full or small: which models, how much memory
   teacher.py          prompts: conversation, corrections, notes, lessons
   memory.py           the graph memory
   ear.py              pronunciation: expected sound or typical mistake

@@ -13,7 +13,7 @@ LAYOUTS = {"talk": (2, 2), "group": (2, 4), "object": (1, 2), "call": (1, 3), "d
 PROPS = {
     "laptop": "computer website app online code program remote software work", "whiteboard": "design architecture plan idea workshop explain teach class",
     "calendar": "deadline date schedule day week month extension capacity appointment reschedule sprint",
-    "server": "production infrastructure outage incident cloud system backend", "database": "data migration sql table query records",
+    "server": "production infrastructure outage incident cloud system backend service", "database": "data migration sql table query records",
     "dashboard": "metrics report results chart sales demo presentation performance numbers", "code": "review pull request refactor codebase repository debt onboard engineer",
     "phone": "message app chat mobile screen text sms", "headset": "support customer call helpdesk hotline", "document": "report form paper resume letter feature requirement",
     "contract": "agreement sign client scope negotiate offer rent legal", "coffee": "break chat cafe small talk morning", "food": "restaurant dinner lunch meal eat menu cook waiter order salad",
@@ -33,6 +33,9 @@ PROPS = {
     "key": "apartment rent car hotel landlord door open", "train": "subway station metro ticket platform", "shirt": "clothes size store wear fashion laundry fitting", "microphone": "podcast sing karaoke speech talk interview record",
     "washer": "laundry wash machine clothes appliance", "sofa": "living room furniture home relax neighbor guest",
 }
+# How the teacher reads some of them: a clear name helps a small model.
+NAMES = {"bell": "front desk bell", "bed": "hotel bed", "ball": "soccer ball", "stroller": "baby stroller", "gamepad": "video game", "grill": "barbecue grill",
+         "map": "city map", "dashboard": "sales chart", "beach": "beach vacation", "medicine": "medicine bottle", "washer": "washing machine", "tent": "camping tent"}
 COMMON = ["laptop", "document", "whiteboard", "calendar", "coffee", "phone", "clock", "map", "building", "food"]  # they fit almost anywhere
 ROLES = ["colleague", "engineer", "manager", "client", "support", "waiter", "receptionist", "officer", "doctor", "friend", "traveler"]
 MOODS = ["smile", "talk", "flat", "worried"]
@@ -62,7 +65,7 @@ PROMPT = """You plan the picture for an English lesson: a simple flat drawing th
 Choose only from these words:
 - "layout": talk (two people face to face), group (someone presents, others watch), object (one or two people beside one big thing), call (video call), desk (working at a computer), counter (hotel, shop, airport, doctor's desk), table (people eating or meeting together)
 - "people": 1 to 4, the student first. "role": {roles}. "mood": {moods}
-- "props": 1 to 3 things from the situation. The first one is big: the thing that shows THIS lesson and no other. Things: {props}
+- "props": 1 to 3 things from the situation. The first one is big: the thing that shows THIS lesson and no other. The list starts with the closest things: {props}
 - "tone": {tones}. night only for a late or dark scene
 - "bubble": what the talk is about, or "": {symbols}
 Answer with JSON only."""
@@ -120,14 +123,23 @@ def scene(answer):
     # A small model invents a word sometimes: a person stays with a plain role, a thing we cannot draw leaves.
     people = [{"role": p["role"] if _in(p.get("role"), ROLES) else "colleague", "mood": p["mood"] if _in(p.get("mood"), MOODS) else "smile"}
               for p in people if isinstance(p, dict)]
-    props = list(dict.fromkeys(p for p in props if _in(p, PROPS)))[:3]
+    props = [p for p in dict.fromkeys(map(_thing, props)) if p][:3]
     if not people or not props:
         raise ValueError("nothing to draw")
     least, most = LAYOUTS[answer["layout"]]
     people += [{"role": "colleague", "mood": "smile"}] * (least - len(people))
     return {"layout": answer["layout"], "people": people[:most], "props": props,
-            "tone": answer["tone"] if _in(answer.get("tone"), TONES) else "blue",
+            "tone": answer["tone"] if _in(answer.get("tone"), TONES) else "pink" if answer.get("tone") == "red" else "blue",
             "bubble": answer["bubble"] if _in(answer.get("bubble"), SYMBOLS) else ""}
+
+
+def _thing(word):
+    """The thing for a word of the teacher, which can be close to a name of ours: "baby" is the stroller."""
+    if not isinstance(word, str) or word in PROPS:
+        return word if isinstance(word, str) else None
+    word = word.lower().strip()
+    return next((n for n, name in NAMES.items() if name == word), None) \
+        or next((n for n, more in PROPS.items() if word and memory.words(word) and memory.words(word) <= memory.words(f"{n} {more}")), None)
 
 
 def _in(value, options):
@@ -154,10 +166,27 @@ def fallback(lesson):
     return scene({"layout": layout, "people": people, "props": props, "tone": tone, "bubble": bubble})
 
 
+def _closeness(lesson):
+    """For every thing, how many words of the lesson call it."""
+    words = memory.words(_text(lesson))
+    return {name: len(words & memory.words(f"{name} {more}")) + 2 * (name in words) for name, more in PROPS.items()}
+
+
+def _sharpen(plan, lesson):
+    """The big thing is the one closest to the lesson. A clear match that the teacher forgot comes in."""
+    score = _closeness(lesson)
+    # A small model copies from the examples sometimes: those things stay only when the lesson calls them.
+    copied = {n for _, answer in EXAMPLES for n in answer["props"] if not score[n]}
+    props = sorted((n for n in plan["props"] if n not in copied), key=lambda n: -score[n]) or list(plan["props"])
+    best = max(PROPS, key=lambda n: score[n])
+    if score[best] >= 2 and score[best] > score[props[0]]:
+        props.insert(0, best)
+    return {**plan, "props": props[:3]}
+
+
 def _choices(lesson, most=20):
     """The things closest to the words of the lesson, then the common ones: a short list is easier for a small model."""
-    words = memory.words(_text(lesson))
-    score = {name: len(words & memory.words(f"{name} {more}")) + 2 * (name in words) for name, more in PROPS.items()}
+    score = _closeness(lesson)
     close = sorted((n for n in PROPS if score[n]), key=lambda n: -score[n])
     return list(dict.fromkeys([*close[:most - 6], *COMMON, *PROPS]))[:most], close
 
@@ -206,13 +235,13 @@ def dress(plan, seed, before=()):
 
 def ask(lesson):
     """One short prompt, only for the picture. The teacher must be loaded."""
-    system = PROMPT.format(roles=", ".join(ROLES), moods=", ".join(MOODS), props=", ".join(_choices(lesson)[0]), tones=", ".join(TONES),
+    system = PROMPT.format(roles=", ".join(ROLES), moods=", ".join(MOODS), props=", ".join(NAMES.get(n, n) for n in _choices(lesson)[0]), tones=", ".join(TONES),
                            symbols=", ".join(SYMBOLS))
     request = f"Title: {lesson['title']}\nSituation: {str(lesson.get('situation', ''))[:300]}"
     interests = _interests(lesson)
     if interests:
         request += "\nAbout the student, use it only if it fits: " + "; ".join(interests)
-    return scene(teacher._json(system, request, 160, examples=EXAMPLES))
+    return _sharpen(scene(teacher._json(system, request, 160, examples=EXAMPLES)), lesson)
 
 
 def create(lesson, before=()):

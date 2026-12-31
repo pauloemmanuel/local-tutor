@@ -3,7 +3,7 @@
   "private": false,
   "version": "1.0.0",
   "type": "module",
-  "description": "100% local English learning SPA for Apple Silicon — Whisper STT + Ollama/LM Studio coaching",
+  "description": "Local English tutor for Portuguese speakers on Apple Silicon: live voice calls, corrections, pronunciation and lessons with MLX models",
   "license": "MIT",
   "author": "pauloemmanuel",
   "repository": {

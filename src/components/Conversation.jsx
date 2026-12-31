@@ -80,7 +80,7 @@ export function Stage({ talk, side }) {
       side ? 'lg:w-[23rem] lg:flex-col lg:justify-center lg:gap-5 lg:overflow-y-auto lg:p-8 lg:text-center xl:w-[26rem]' : 'rounded-xl'}`}>
       <div className="relative shrink-0">
         {live && <span aria-hidden className="absolute -inset-1.5 animate-pulseDot rounded-full border-4 border-current sm:-inset-2.5 sm:border-[6px]" />}
-        <Teacher mood={moodOf(phase)} className={`relative h-20 w-20 sm:h-32 sm:w-32 ${side ? 'md:h-40 md:w-40 lg:h-[min(17rem,34vh)] lg:w-[min(17rem,34vh)]' : ''}`} />
+        <Teacher mood={phase === 'speaking' && talk.stopping ? 'stopping' : moodOf(phase)} className={`relative h-20 w-20 sm:h-32 sm:w-32 ${side ? 'md:h-40 md:w-40 lg:h-[min(17rem,34vh)] lg:w-[min(17rem,34vh)]' : ''}`} />
       </div>
       <div className={`min-w-0 flex-1 ${side ? 'lg:w-full lg:flex-none' : ''}`}>
         <div role="status">

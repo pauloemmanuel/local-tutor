@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useId } from 'react';
 
 // Every picture is inline SVG. Colors come from the CSS variables in index.css, so the
 // light and dark themes both work. Skin and hair are the only fixed tones.
@@ -458,80 +458,170 @@ const TEACHER_CSS = `
   .art-nod { animation: art-nod 1.6s ease-in-out infinite alternate; }
   .art-wave { animation: art-wave 1.5s ease-in-out infinite; }
 }
-@keyframes art-mouth { from { transform: scaleY(.35); } to { transform: scaleY(1); } }
-@keyframes art-nod { from { transform: translateY(-1px); } to { transform: translateY(2px); } }
+@keyframes art-mouth { from { transform: scaleY(.45); } to { transform: scaleY(1); } }
+@keyframes art-nod { from { transform: translateY(-2px); } to { transform: translateY(4px); } }
 @keyframes art-wave { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
 `;
 
+// She has her own tones: the lesson people are simpler. White stays white in both themes (eyes, teeth, shirt cuffs).
+const HER = { skin: SKIN.brown, shade: '#774527', lip: '#6B2A20', hair: '#2A2D45', shine: '#4C5277', metal: '#C3C9D6', white: '#FFFFFF' };
+
+// Drawn in 400 x 400, the head around 200,150. A hand is [x, y, angle, pose, size], after the sleeve `d`.
 const TEACHER = {
-  idle: { arms: [], tilt: 0, eyes: 'open', brows: 0 },
-  listening: { arms: [[1, 42, 42, 31, 17, 'cup', true]], tilt: 7, eyes: 'open', brows: -2 },
-  speaking: { arms: [[-1, -36, 52, -42, 26, 'open']], tilt: 0, eyes: 'open', brows: -1 },
-  thinking: { arms: [[1, 30, 48, 14, 28, 'point', true]], tilt: -5, eyes: 'up', brows: -1 },
-  happy: { arms: [[-1, -40, 40, -42, 8, 'open'], [1, 40, 40, 42, 8, 'open']], tilt: 0, eyes: 'closed', brows: -2 },
+  idle: { tilt: 0, brow: 0, mouth: 'smile' },
+  listening: { tilt: 5, brow: -3, mouth: 'soft', sleeve: 'M66 430 66 330 106 240', hand: [111, 228, 16, 'cup', 1.12] },
+  speaking: { tilt: -2, brow: -3, mouth: 'talk', sleeve: 'M306 440 334 366 318 312', hand: [315, 301, 16, 'open', 1.12] },
+  thinking: { tilt: -5, brow: -2, mouth: 'think', look: [5, -5], sleeve: 'M344 440 336 376 280 292', hand: [272, 281, -33, 'point', 1.12] },
+  stopping: { tilt: 3, brow: -6, mouth: 'soft', sleeve: 'M322 440 326 390 302 334', hand: [299, 322, -6, 'open', 1.42] },
+  happy: { tilt: -4, brow: -5, mouth: 'laugh', sleeve: 'M312 440 338 340 326 262', hand: [324, 250, 8, 'open', 1.12] },
 };
+
+function TeacherHand({ x, y, angle, pose, size, side, shadow }) {
+  const skin = shadow ? DARK : HER.skin;
+  const crease = { stroke: shadow ? DARK : HER.shade, strokeWidth: 3 };
+  return (
+    <g transform={`translate(${x} ${y}) rotate(${angle}) scale(${side * size} ${size})`} fill="none" stroke={skin} strokeLinecap="round" strokeLinejoin="round">
+      <path d="M-13 16V0C-20-10-21-24-18-36H18C21-22 18-8 13 0V16Z" fill={skin} stroke="none" />
+      {pose === 'open' && (
+        <>
+          <path d="M-13-34-19-60M-4.5-36-6-70M5-36 7-69M13.5-34 20-57" strokeWidth="10.5" />
+          <path d="M-12-8Q-24-14-33-32" strokeWidth="11.5" />
+          <path d="M-9-10Q-6-22 6-24" {...crease} />
+        </>
+      )}
+      {pose === 'cup' && (
+        <>
+          <path d="M-12-34-14-56M-3-36-3-64M6-36 8-62M14-32 17-52" strokeWidth="11" />
+          <path d="M-7.5-40-8.5-56M2-40 2.5-60M10.5-38 12.5-54" {...crease} />
+        </>
+      )}
+      {pose === 'point' && (
+        <>
+          <path d="M-10-32-12-66" strokeWidth="11.5" />
+          <rect x="-17" y="-43" width="37" height="27" rx="11" fill={skin} stroke="none" />
+          <path d="M-3-39V-25M8-38V-25M-17-30V-40" {...crease} />
+          <path d="M-14-13Q-4-20 7-16" strokeWidth="10.5" />
+        </>
+      )}
+    </g>
+  );
+}
+
+function TeacherFace({ brow, mouth, look: [lx, ly] = [0, 0] }) {
+  return (
+    <>
+      <path d="M148 140C148 82 252 82 252 140V164C252 200 224 224 200 224S148 200 148 164Z" fill={HER.skin} />
+      {[[178, -1], [222, 1]].map(([x, out]) => (
+        <g key={x}>
+          {mouth === 'laugh' ? <Stroke d={`M${x - 12} 160Q${x} 146 ${x + 12} 160`} color={DARK} width={5} /> : (
+            <>
+              <path d={`M${x - 12} 159Q${x} 143 ${x + 12} 159 ${x} 169 ${x - 12} 159Z`} fill={HER.white} />
+              <circle cx={x + lx} cy={157 + ly * 0.6} r="6.6" fill={DARK} />
+              <circle cx={x + lx + 2} cy={154.5 + ly * 0.6} r="1.9" fill={HER.white} />
+              <Stroke d={`M${x - 13} 158Q${x} 142 ${x + 13} 158`} color={DARK} width={4.2} />
+            </>
+          )}
+          <Stroke d={`M${x - out * 13} ${138 + brow}Q${x + out * 2} ${128 + brow} ${x + out * 16} ${137 + brow}`} color={HER.hair} width={5.5} />
+        </g>
+      ))}
+      <Stroke d="M200 164 195 180Q199 184 205 182" color={HER.shade} width={4} />
+      {mouth === 'smile' && <path d="M179 194Q200 202 221 194 214 212 200 212T179 194Z" fill={HER.white} stroke={HER.lip} strokeWidth="4.5" strokeLinejoin="round" />}
+      {mouth === 'soft' && <Stroke d="M183 198Q200 210 217 198" color={HER.lip} width={5.5} />}
+      {mouth === 'think' && <Stroke d="M188 202Q201 203 213 197" color={HER.lip} width={5.5} />}
+      {mouth === 'talk' && (
+        <g className="art-t art-mouth">
+          <path d="M184 194Q200 189 216 194 215 214 200 214T184 194Z" fill={DARK} stroke={HER.lip} strokeWidth="4" strokeLinejoin="round" />
+          <path d="M189 195Q200 192 211 195V199H189Z" fill={HER.white} />
+        </g>
+      )}
+      {mouth === 'laugh' && (
+        <>
+          <path d="M177 192H223Q220 216 200 216T177 192Z" fill={DARK} stroke={HER.lip} strokeWidth="4" strokeLinejoin="round" />
+          <path d="M181 194H219L216 201H184Z" fill={HER.white} />
+        </>
+      )}
+    </>
+  );
+}
+
+/** The teacher without the disc, in 400 x 400. The body goes on down to y 600, for a desk or a frame to cut. */
+export function TeacherFigure({ mood = 'idle', sleeve, hand, children }) {
+  const pose = TEACHER[mood];
+  const head = `rotate(${pose.tilt} 200 220) translate(200 250) scale(1.1) translate(-200 -250)`;
+  const top = c('grammar');
+  const lapels = 'M170 248 144 296 166 302 158 316 200 384 200 366 176 262ZM230 248 256 296 234 302 242 316 200 384 200 366 224 262Z';
+  const arm = { d: sleeve || pose.sleeve, fill: 'none', strokeLinejoin: 'round' };
+  const [x, y, angle, kind, size] = hand || pose.hand || [];
+  const nod = mood === 'listening' || mood === 'speaking' ? 'art-t art-nod' : undefined;
+  return (
+    <>
+      <g transform={head}>
+        <path className={nod} d="M206 34C232 24 262 38 268 58 292 62 306 88 298 110 316 126 316 154 302 168 314 186 308 214 290 222 290 244 266 258 246 246H154C136 260 108 246 108 224 90 214 86 188 98 172 84 154 86 128 102 114 94 88 110 64 134 60 144 34 180 24 206 34Z" fill={HER.hair} />
+      </g>
+      <path d="M56 600V350C60 292 104 276 152 260L176 246H224L248 260C296 276 340 292 344 350V600Z" fill={top} />
+      <path d="M168 252 200 372 232 252Z" fill={c('panel')} />
+      <path d="M176 206H224V250Q224 276 200 280 176 276 176 250Z" fill={HER.skin} />
+      <path d="M176 218Q200 246 224 218V232Q200 256 176 232Z" fill={HER.shade} />
+      <path d={lapels} fill={top} />
+      <path d={lapels} fill={DARK} opacity=".25" />
+      <Stroke d="M200 384V600" color={DARK} width={4} opacity=".25" />
+      <g transform={head}>
+        <g className={nod}>
+          <TeacherFace {...pose} />
+          <path d="M143 182C146 158 142 146 150 138 148 124 158 118 166 116 170 104 180 100 184 88 192 100 206 98 214 106 228 104 238 114 240 126 252 134 256 152 257 182 276 150 276 96 240 68 210 48 160 54 140 88 126 116 130 154 143 182Z" fill={HER.hair} />
+          <Stroke d="M222 52Q246 50 256 70M282 94Q296 108 288 122M118 96Q124 82 138 80M104 146Q102 162 112 170M290 184Q292 198 282 206M118 208Q124 222 138 222" color={HER.shine} width={5} />
+          <path d="M146 150C134 26 266 26 254 150" fill="none" stroke={HER.metal} strokeWidth="6.5" />
+          <rect x="246" y="140" width="15" height="36" rx="7.5" fill={DARK} />
+          <Stroke d="M143 176Q144 211 172 211" color={DARK} width={4.5} />
+          <rect x="164" y="205" width="19" height="12" rx="6" fill={DARK} />
+          <rect x="131" y="136" width="24" height="44" rx="12" fill={DARK} />
+          <rect x="138" y="146" width="10" height="24" rx="5" fill="#FF9A57" />
+        </g>
+      </g>
+      {children}
+      {arm.d && (
+        <>
+          {mood !== 'happy' && mood !== 'speaking' && <g opacity=".3"><TeacherHand shadow x={x + 3} y={y + 5} angle={angle} pose={kind} size={size} side={x < 200 ? -1 : 1} /></g>}
+          <TeacherHand x={x} y={y} angle={angle} pose={kind} size={size} side={x < 200 ? -1 : 1} />
+          <path {...arm} stroke={top} strokeWidth="48" />
+          <path {...arm} stroke={DARK} strokeWidth="48" opacity=".16" />
+        </>
+      )}
+    </>
+  );
+}
 
 export function Teacher({ mood = 'idle', className = '' }) {
   const key = TEACHER[mood] ? mood : 'idle';
-  const { arms, tilt, eyes, brows } = TEACHER[key];
-  const skin = SKIN.brown;
-  const top = c('speak');
+  const disc = useId().replace(/\W/g, '');
   return (
-    <svg viewBox="0 0 200 200" className={className} aria-hidden="true" focusable="false">
+    <svg viewBox="0 0 400 400" className={className} aria-hidden="true" focusable="false">
       <style>{TEACHER_CSS}</style>
-      <circle cx="100" cy="100" r="98" fill={c('speak-soft')} />
-      <g transform="translate(100 88) scale(1.7)">
-        {/* The body is cut to the disc by hand: its lower edge follows the same circle. */}
-        <path d="M-28 50Q-28 26-8 24H8Q28 26 28 50V57.5A57.6 57.6 0 0 1-28 57.5Z" fill={top} />
-        <path d="M-10 23 0 40 10 23Z" fill={c('panel')} />
-        <path d="M-7 8H7V23L0 34-7 23Z" fill={skin} />
-        <path d="M-7 15Q0 21 7 15V18Q0 24-7 18Z" fill={DARK} opacity=".2" />
-        <g transform={`rotate(${tilt})`}>
-          <g className={key === 'listening' || key === 'speaking' ? 'art-t art-nod' : undefined}>
-            <HairBack style="curly" color={HAIR.gray} />
-            <path d="M-18 2a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0-9 0M9 2a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0-9 0" fill={skin} />
-            <rect x="-14" y="-18" width="28" height="36" rx="14" fill={skin} />
-            <path d="M-15.5 1C-21-28 21-28 15.5 1 13-8 7-11 0-11S-13-8-15.5 1Z" fill={HAIR.gray} />
-            <g fill="none" stroke={DARK} strokeWidth="1.5" strokeLinecap="round">
-              <path d={`M-8.5 ${-7 + brows}Q-6 ${-8.5 + brows}-3.5 ${-7 + brows}M3.5 ${-7 + brows}Q6 ${-8.5 + brows} 8.5 ${-7 + brows}`} />
-              <path d="M-11 0a5 5 0 1 0 10 0a5 5 0 1 0-10 0M1 0a5 5 0 1 0 10 0a5 5 0 1 0-10 0M-1 0H1" strokeWidth="1.3" />
-              {eyes === 'closed' && <path d="M-8.3 1Q-6-2-3.7 1M3.7 1Q6-2 8.3 1" strokeWidth="1.7" />}
-            </g>
-            {eyes !== 'closed' && (
-              <g fill={DARK}>
-                <circle cx={eyes === 'up' ? -4.6 : -6} cy={eyes === 'up' ? -2.2 : 0} r="1.9" />
-                <circle cx={eyes === 'up' ? 7.4 : 6} cy={eyes === 'up' ? -2.2 : 0} r="1.9" />
-              </g>
-            )}
-            {key === 'idle' && <Stroke d="M-4.5 9Q0 13 4.5 9" color={DARK} width={1.8} />}
-            {key === 'listening' && <Stroke d="M-3 10Q0 12 3 10" color={DARK} width={1.8} />}
-            {key === 'thinking' && <Stroke d="M-3 10.5 3 9" color={DARK} width={1.8} />}
-            {key === 'speaking' && <ellipse className="art-t art-mouth" cx="0" cy="10.5" rx="4" ry="3.6" fill={DARK} />}
-            {key === 'happy' && <path d="M-6 7.5H6Q5 14.5 0 14.5T-6 7.5Z" fill={DARK} />}
-          </g>
-        </g>
-        {arms.map((arm, i) => <Arm key={i} arm={arm} top={top} skin={skin} />)}
-      </g>
+      <clipPath id={disc}><circle cx="200" cy="200" r="196" /></clipPath>
+      <circle cx="200" cy="200" r="196" fill={c('speak-soft')} />
+      <circle cx="200" cy="200" r="196" fill={c('speak')} opacity=".3" />
+      <g clipPath={`url(#${disc})`}><g transform="translate(-20 -12) scale(1.1)"><TeacherFigure mood={key} /></g></g>
       {key === 'listening' && (
         <g>
-          <Stroke className="art-wave" d="M160 82Q168 92 160 102" color={c('listen')} width={5} />
-          <Stroke className="art-wave" style={{ animationDelay: '-.4s' }} d="M171 74Q184 92 171 110" color={c('listen')} width={5} />
+          <Stroke className="art-wave" d="M336 164Q352 184 336 204" color={c('listen')} width={10} />
+          <Stroke className="art-wave" style={{ animationDelay: '-.4s' }} d="M358 146Q386 184 358 222" color={c('listen')} width={10} />
         </g>
       )}
       {key === 'speaking' && (
-        <Bubble x={136} y={36} w={52} h={34} tail={14} lean={-10} fill={c('talk')}>
-          {[14, 26, 38].map((x, i) => (
-            <circle key={x} className="art-wave" style={{ animationDelay: `${i * 0.25}s` }} cx={x} cy="17" r="4" fill={c('onaccent')} />
+        <Bubble x={300} y={22} w={94} h={62} tail={24} lean={-14} fill={c('talk')}>
+          {[25, 47, 69].map((x, i) => (
+            <circle key={x} className="art-wave" style={{ animationDelay: `${i * 0.25}s` }} cx={x} cy="31" r="7.5" fill={c('onaccent')} />
           ))}
         </Bubble>
       )}
       {key === 'thinking' && (
-        <g fill={c('grammar')}>
-          <circle cx="146" cy="54" r="4.5" />
-          <circle cx="157" cy="40" r="7" />
-          <circle cx="172" cy="20" r="11" />
+        <g fill={c('talk')}>
+          <circle cx="322" cy="98" r="8" />
+          <circle cx="342" cy="70" r="13" />
+          <circle cx="368" cy="34" r="20" />
         </g>
       )}
+      {key === 'stopping' && <Stroke className="art-wave" d="M364 232 382 218M374 270H396" color={c('talk')} width={10} />}
     </svg>
   );
 }

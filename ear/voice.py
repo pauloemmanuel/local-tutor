@@ -9,10 +9,9 @@ import re
 
 import numpy as np
 
+import models
 import teacher
 
-EXPRESSIVE = "mlx-community/chatterbox-turbo-4bit"
-LIGHT = "mlx-community/Kokoro-82M-bf16"
 RATE = 24000
 PEOPLE = {"teacher": "af_heart", "other": "am_michael"}
 PORTUGUESE = "pf_dora"
@@ -28,7 +27,7 @@ def _light(text, speaker, speed=1.0, language="a"):
     from mlx_audio.tts.utils import load_model
 
     if "light" not in _models:
-        _models["light"] = load_model(LIGHT)
+        _models["light"] = load_model(models.LIGHT)
     parts = [np.array(r.audio).reshape(-1) for r in _models["light"].generate(text=text, voice=speaker, speed=speed, lang_code=language)]
     return np.concatenate(parts) if parts else np.zeros(0, np.float32)
 
@@ -37,7 +36,7 @@ def _expressive(text):
     from mlx_audio.tts.utils import load_model
 
     if "expressive" not in _models:
-        model = load_model(EXPRESSIVE)
+        model = load_model(models.EXPRESSIVE)
         model.prepare_conditionals(_light(TIMBRE, PEOPLE["teacher"]), sample_rate=RATE)
         _models["expressive"] = model
     audio = np.concatenate([np.array(r.audio).reshape(-1) for r in _models["expressive"].generate(text=text, temperature=0.7)])

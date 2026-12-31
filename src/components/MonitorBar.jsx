@@ -46,7 +46,7 @@ function Models({ models, className }) {
 function advice(data) {
   if (data.memory.pressure === 'critical') return 'Memory is full. Close one of these apps now: the Mac is using the SSD as memory.';
   if (data.memory.pressure === 'warning') return 'Memory is tight. Closing the first app you do not need will make everything faster.';
-  if (data.memory.available < 3.5) return 'There is still room, but not for loading the teacher. Close an app first.';
+  if (data.models.teacher !== 'ready' && data.memory.available < data.size.teacher_gb) return 'There is still room, but not for loading the teacher. Close an app first.';
   return 'Your Mac has enough memory for the tutor.';
 }
 
@@ -83,7 +83,7 @@ export default function MonitorBar({ onError }) {
     );
   }
 
-  const { memory, swap, cpu, disk, models, apps } = data;
+  const { memory, swap, cpu, disk, models, apps, size } = data;
   const tones = {
     memory: PRESSURE[memory.pressure],
     swap: grade(swap.used, 2, 6),
@@ -134,6 +134,7 @@ export default function MonitorBar({ onError }) {
           </ul>
           <h2 className="mt-7 text-lg font-bold">The tutor's models</h2>
           <Models models={models} className="mt-2 flex flex-wrap gap-x-6 gap-y-1 font-mono text-sm" />
+          <p className="mt-2 text-sm text-soft">{size.name === 'small' ? 'Small' : 'Full'} size: {size.why}. {size.note}</p>
         </div>
       )}
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-controls={open ? 'monitor-details' : undefined}

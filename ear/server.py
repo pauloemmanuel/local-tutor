@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 import course
 import level
+import models
 import monitor
 import picture
 import store
@@ -28,19 +29,11 @@ import teacher
 import voice
 from sentences import SENTENCES
 
-WHISPER = "mlx-community/whisper-large-v3-turbo"
 DIST = Path(__file__).parent.parent / "dist"
 HOSTS = {"127.0.0.1", "localhost"}
 QUIET_SECONDS = 20  # the student is not talking: a good moment for a missing picture
 IDLE_MINUTES = float(os.environ.get("TUTOR_IDLE_MINUTES", "10"))
-# Free memory asked before loading: more than the real size on purpose. With less than this, macOS makes room by writing
-# other apps to the SSD (measured: 2 GB of swap for the teacher with 5 GB free and a build running). Measured sizes in GB:
-# teacher 3 (+1.5: with 4.2 free and the other models loaded, swap still grew by 1 GB), transcriber 1.6 (+0.9 for its work), light voice
-# 0.33 with a peak well under 1. Our own idle models leave before a new one is refused, so the margins can be small.
-NEEDS_GB = {"teacher": 4.5, "transcriber": 2.5, "ear": 2.5, "voice": 1.0}
-# In a call with the teacher already loaded, these only need their real size: a call that cannot hear or speak is worse.
-# The risk: with about 5 GB free almost nothing is left, so macOS can write around 1 GB of other apps to the SSD.
-CALL_GB = {"transcriber": 1.6, "voice": 0.35}
+NEEDS_GB, CALL_GB = models.current.needs, models.current.call  # the reasons are in models.py
 # The expressive voice is 0.95 with a peak of 1.7, plus 0.5 of margin. With less, the light voice says everything.
 EXPRESSIVE_GB = 2.2
 BOTH_VOICES_GB = 1.4  # what they keep once loaded
@@ -69,6 +62,8 @@ async def on_models(name, function, *args):
 
 
 def _expressive_fits(free):
+    if not models.current.expressive:
+        return False
     if status["teacher"] == "ready" and status["transcriber"] != "ready":  # a call: keep the place of the transcriber
         return free >= BOTH_VOICES_GB + NEEDS_GB["transcriber"]
     return free >= EXPRESSIVE_GB
@@ -84,6 +79,7 @@ async def _make_room(name, needed):
 
     In a call the voice gets light before anything else, and only the teacher can push the others out: there is no call
     without it, and one direction means they never take turns loading.
+    On a small Mac the ear is always alone: the others leave for it, and it leaves for them, also when there is room.
     """
     free = monitor.available()
     idle = sorted((m for m in status if m != name and status[m] == "ready" and not _together(name, m)), key=lambda m: (m != "ear", used.get(m, 0)))
@@ -93,7 +89,7 @@ async def _make_room(name, needed):
     if name == "teacher":
         leave += [(m,) for m in ("transcriber", "voice") if status[m] == "ready" and _together(name, m)]
     for what in leave:
-        if free >= needed:
+        if free >= needed and not (models.current.ear_alone and "ear" in (name, what[0])):
             break
         await asyncio.get_running_loop().run_in_executor(_models, _unload, *what)
         for _ in range(15):  # macOS counts the memory as free a moment later
@@ -201,7 +197,7 @@ def _transcribe(waveform, portuguese=False):
     import mlx_whisper
 
     def run(language):
-        return mlx_whisper.transcribe(waveform, path_or_hf_repo=WHISPER, language=language, condition_on_previous_text=False)
+        return mlx_whisper.transcribe(waveform, path_or_hf_repo=models.current.transcriber, language=language, condition_on_previous_text=False)
 
     if portuguese:
         result = run(None)
@@ -447,7 +443,8 @@ def read_lesson(name: str):
 
 @app.get("/api/monitor")
 def read_monitor(apps: bool = False):
-    return {**monitor.snapshot(), "models": status, **({"apps": monitor.apps()} if apps else {})}
+    return {**monitor.snapshot(), "models": status, "size": {"name": models.current.name, "why": models.why, "note": models.current.note,
+                                                              "teacher_gb": NEEDS_GB["teacher"]}, **({"apps": monitor.apps()} if apps else {})}
 
 
 class Wake(BaseModel):

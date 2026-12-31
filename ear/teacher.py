@@ -2,14 +2,14 @@
 
 import difflib
 import json
-import os
 import random
 import re
 
 import memory
+import models
 import store
 
-MODEL = os.environ.get("TUTOR_MODEL", "mlx-community/Qwen3.5-4B-MLX-4bit")
+MODEL = models.TEACHER
 _loaded = None
 
 TALK = """You are on a live voice call in American English with a student: a Brazilian software engineer who wants to work in international teams. Student's level: {level}. Focus: {goal}.
@@ -329,7 +329,7 @@ def load():
         import mlx.core as mx
         from mlx_lm import load as mlx_load
 
-        mx.set_cache_limit(256 * 1024 ** 2)  # give memory back between answers
+        mx.set_cache_limit(models.current.cache_mb * 1024 ** 2)  # give memory back between answers
 
         _loaded = mlx_load(MODEL)
     return _loaded

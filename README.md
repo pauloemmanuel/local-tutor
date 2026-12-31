@@ -52,7 +52,7 @@
 
 Tudo roda no seu Mac com Apple Silicon. Depois do primeiro download, funciona sem internet.
 
-**Qual versão o seu Mac recebe?** Com 16 GB de memória ou mais, a completa (7,2 GB de download). Com 8 GB, a pequena (3,9 GB), com modelos menores. A escolha é automática. A completa foi testada só em um Mac de 24 GB; os modelos da pequena ainda não foram executados, nem houve teste em um Mac real de 8 GB.
+**Qual versão o seu Mac recebe?** Com 16 GB de memória ou mais, a completa (7,2 GB de download). Com 8 GB, a pequena (3,9 GB), com modelos menores. A escolha é automática. A completa foi testada só em um Mac de 24 GB. A versão pequena rodou em um Mac de 24 GB, mas ainda não foi testada em um Mac de 8 GB de verdade.
 
 **Para instalar:** copie o prompt de [Quick start](#quick-start) e cole no Claude Code, no Cursor ou em outro agente de código. Ele confere o seu Mac, pergunta antes de instalar qualquer coisa e abre o app. O prompt está em inglês, mas o agente pode responder em português.
 
@@ -72,8 +72,8 @@ Go step by step, and stop to ask me if a check fails.
    (`sysctl -n hw.memsize`, in bytes) and tell me in one line which version my Mac gets:
    - 16 GB or more: full, 7.2 GB to download, 12 GB of free disk space.
    - From 8 GB to less than 16 GB: small, 3.9 GB to download, 8 GB of free disk space. Say
-     that it has a simpler teacher, that its models have not been run yet and nobody tried
-     it on a real 8 GB Mac, and that I should close heavy apps first.
+     that it has a simpler teacher, that nobody tried it on a real 8 GB Mac yet, and that I
+     should close heavy apps first.
    - Less than 8 GB: stop and explain that the models do not fit.
    Let me choose the other version, then check the free disk space for my choice.
 2. Check git, Node.js 20 or newer, uv and ffmpeg. Tell me what is missing, and ask me before
@@ -109,7 +109,7 @@ keeps my progress.
 The app reads your memory and chooses. To choose yourself, use `TUTOR_SIZE=small ./start.sh` or `TUTOR_SIZE=full ./start.sh`.
 
 > [!NOTE]
-> The full version was tested on one machine, an M5 Pro with 24 GB. The small version is made to fit in 8 GB, but its models have not been run yet, and there was no real 8 GB Mac to test on.
+> The full version was tested on one machine, an M5 Pro with 24 GB. The small version ran on the same Mac: a level test and a call used up to 2.7 GB. Nobody tried it on a real 8 GB Mac yet.
 
 <details>
 <summary><b>Set it up by hand</b></summary>

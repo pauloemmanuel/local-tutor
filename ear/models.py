@@ -44,7 +44,7 @@ SIZES = {
     "full": Size("full", "mlx-community/Qwen3.5-4B-MLX-4bit", "mlx-community/whisper-large-v3-turbo",
                  needs={"teacher": 4.5, "transcriber": 2.5, "ear": 2.5, "voice": 1.0}, call={"transcriber": 1.6, "voice": 0.35},
                  cache_mb=256, expressive=True, ear_alone=False),
-    # Estimates, not measured: the size of the files plus some work. Teacher 1.75 (+0.55), transcriber 0.46 (+0.45),
+    # The size of the files plus some work. Measured on a 24 GB Mac: teacher, transcriber and light voice used up to 2.7 GB in a call. Teacher 1.75 (+0.55), transcriber 0.46 (+0.45),
     # ear 1.3 (+0.5). A call keeps about 2.6. macOS alone uses about half of 8 GB, so the margins are thin and the ear
     # (1.3, only for pronunciation) takes the place of the others instead of joining them.
     # Not whisper-large-v3-turbo-4bit: the same weights, but in a file name that mlx-whisper 0.4.3 does not read.

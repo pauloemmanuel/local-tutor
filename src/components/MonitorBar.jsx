@@ -46,6 +46,7 @@ function Models({ models, className }) {
 function advice(data) {
   if (data.memory.pressure === 'critical') return 'Memory is full. Close one of these apps now: the Mac is using the SSD as memory.';
   if (data.memory.pressure === 'warning') return 'Memory is tight. Closing the first app you do not need will make everything faster.';
+  if (data.size.warning) return data.size.warning;
   if (data.models.teacher !== 'ready' && data.memory.available < data.size.teacher_gb) return 'There is still room, but not for loading the teacher. Close an app first.';
   return 'Your Mac has enough memory for the tutor.';
 }
@@ -85,15 +86,16 @@ export default function MonitorBar({ onError }) {
 
   const { memory, swap, cpu, disk, models, apps, size } = data;
   const tones = {
-    memory: PRESSURE[memory.pressure],
-    swap: grade(swap.used, 2, 6),
+    memory: size.warning && memory.pressure === 'normal' ? 'warn' : PRESSURE[memory.pressure],
+    swap: swap.growing ? 'warn' : 'good', // old swap that nobody touches is not a problem
     cpu: grade(cpu, 60, 85),
     disk: disk.free < 30 ? 'bad' : grade(disk.writing, 50, 200),
   };
+  const swapped = `${swap.used.toFixed(1)} GB${swap.growing ? ', growing' : swap.used >= 0.05 ? ', old' : ''}`;
   const biggest = Math.max(1, ...(apps || []).map((a) => a.gb));
   const details = [
     ['Memory', tones.memory, `${memory.used.toFixed(1)} of ${memory.total.toFixed(0)} GB`, `macOS memory pressure: ${memory.pressure}`],
-    ['Swap', tones.swap, `${swap.used.toFixed(1)} GB`, 'Memory that moved to the SSD. Lower is better for speed and for the SSD.'],
+    ['Swap', tones.swap, swapped, swap.growing ? 'Memory is moving to the SSD now, which makes the Mac slower.' : 'macOS leaves old data on the SSD until an app needs it.'],
     ['CPU', tones.cpu, `${cpu.toFixed(0)}%`, 'How busy the processor is.'],
     ['SSD', tones.disk, `${disk.writing.toFixed(1)} MB/s written`, `By all apps, now. ${disk.free.toFixed(0)} GB free.`],
   ];
@@ -108,7 +110,7 @@ export default function MonitorBar({ onError }) {
               onClick={() => api.sleep().catch((e) => onError(e.message))}>
               Free the tutor's memory
             </Button>
-            <span className="text-soft">The models also leave memory after 10 minutes without use.</span>
+            <span className="text-soft">The models also leave memory after 10 minutes without use, or sooner when memory is short.</span>
           </div>
           <dl className="mt-6 grid grid-cols-2 gap-x-8 gap-y-5 lg:grid-cols-4">
             {details.map(([label, tone, value, note]) => (
@@ -134,7 +136,7 @@ export default function MonitorBar({ onError }) {
           </ul>
           <h2 className="mt-7 text-lg font-bold">The tutor's models</h2>
           <Models models={models} className="mt-2 flex flex-wrap gap-x-6 gap-y-1 font-mono text-sm" />
-          <p className="mt-2 text-sm text-soft">{size.name === 'small' ? 'Small' : 'Full'} size: {size.why}. {size.note}</p>
+          <p className="mt-2 text-sm text-soft"><span className="capitalize">{size.name}</span> size: {size.why}. {size.teacher && `${size.teacher}. `}{size.note}</p>
         </div>
       )}
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-controls={open ? 'monitor-details' : undefined}
@@ -143,8 +145,8 @@ export default function MonitorBar({ onError }) {
           bar={<Blocks percent={memory.percent} tone={tones.memory} />}>
           {memory.used.toFixed(1)}/{memory.total.toFixed(0)} GB
         </Reading>
-        <Reading label="Swap" tone={tones.swap} className="hidden sm:flex" title="Memory that moved to the SSD. Lower is better for speed and for the SSD.">
-          {swap.used.toFixed(1)} GB
+        <Reading label="Swap" tone={tones.swap} className="hidden sm:flex" title={swap.growing ? 'Memory is moving to the SSD now.' : 'Old data that macOS left on the SSD.'}>
+          {swapped}
         </Reading>
         <Reading label="CPU" tone={tones.cpu} className="hidden sm:flex" bar={<Blocks percent={cpu} tone={tones.cpu} className="hidden 2xl:flex" />}>
           <span className="inline-block min-w-[3ch]">{cpu.toFixed(0)}%</span>

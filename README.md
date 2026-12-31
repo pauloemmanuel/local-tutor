@@ -52,7 +52,7 @@
 
 Tudo roda no seu Mac com Apple Silicon. Depois do primeiro download, funciona sem internet.
 
-**Qual versão o seu Mac recebe?** Com 16 GB de memória ou mais, a completa (7,2 GB de download). Com 8 GB, a pequena (3,9 GB), com modelos menores. A escolha é automática. A completa foi testada só em um Mac de 24 GB. A versão pequena rodou em um Mac de 24 GB, mas ainda não foi testada em um Mac de 8 GB de verdade.
+**Qual versão o seu Mac recebe?** Com 24 GB de memória ou mais, a grande (12,1 GB de download), com o melhor professor. Com 16 GB, a completa (6,1 GB). Com 8 GB, a pequena (3,9 GB), com um professor mais simples. A escolha é automática, e o app reserva cerca de 10% da memória para o sistema. Os testes foram feitos em um só Mac, de 24 GB: ninguém testou ainda em um Mac de 16 GB ou de 8 GB de verdade.
 
 **Para instalar:** copie o prompt de [Quick start](#quick-start) e cole no Claude Code, no Cursor ou em outro agente de código. Ele confere o seu Mac, pergunta antes de instalar qualquer coisa e abre o app. O prompt está em inglês, mas o agente pode responder em português.
 
@@ -70,12 +70,13 @@ Go step by step, and stop to ask me if a check fails.
 
 1. Check for macOS on Apple Silicon (`sysctl -n hw.optional.arm64` prints 1). Read the memory
    (`sysctl -n hw.memsize`, in bytes) and tell me in one line which version my Mac gets:
-   - 16 GB or more: full, 7.2 GB to download, 12 GB of free disk space.
+   - 24 GB or more: large, 12.1 GB to download, 17 GB of free disk space.
+   - From 16 GB to less than 24 GB: full, 6.1 GB to download, 11 GB of free disk space.
    - From 8 GB to less than 16 GB: small, 3.9 GB to download, 8 GB of free disk space. Say
-     that it has a simpler teacher, that nobody tried it on a real 8 GB Mac yet, and that I
+     that its teacher is simpler, that nobody tried it on a real 8 GB Mac yet, and that I
      should close heavy apps first.
    - Less than 8 GB: stop and explain that the models do not fit.
-   Let me choose the other version, then check the free disk space for my choice.
+   Let me choose another version, then check the free disk space for my choice.
 2. Check git, Node.js 20 or newer, uv and ffmpeg. Tell me what is missing, and ask me before
    you install it with Homebrew. If Homebrew is missing, stop and send me to
    https://brew.sh.
@@ -85,7 +86,7 @@ Go step by step, and stop to ask me if a check fails.
    it: use 3001 instead of 3000 in every step below.
 5. Start the app in the background, because it keeps running, and note its PID:
    PORT=3000 nohup ./start.sh > /tmp/local-tutor.log 2>&1 & echo $!
-   Only if I chose the other version, put TUTOR_SIZE=small or TUTOR_SIZE=full before PORT.
+   Only if I chose another version, put TUTOR_SIZE=small, full or large before PORT.
 6. Tell me the size of the first download. Follow the log, and wait until
    http://localhost:3000/api/state answers. If the process stops or the log shows an
    error, show it to me. The same command continues an interrupted download.
@@ -101,21 +102,22 @@ keeps my progress.
 
 #### Which version will my Mac get?
 
-| Your Mac | Version | Teacher | Transcriber | Voice | Download | Status |
-| --- | --- | --- | --- | --- | --- | --- |
-| 16 GB or more | **Full** | Qwen3.5 4B | Whisper turbo | Expressive and light | 7.2 GB | Tested on 24 GB, expected to run on 16 GB |
-| 8 GB | **Small** | Qwen3.5 2B | Whisper turbo, compressed | Light | 3.9 GB | Experimental |
+| Your Mac | Version | Teacher | Voice | Download | Status |
+| --- | --- | --- | --- | --- | --- |
+| 24 GB or more | **Large** | Qwen3.5 9B, with the 4B in reserve | Expressive and light | 12.1 GB | Tested on a real 24 GB Mac |
+| 16 GB | **Full** | Qwen3.5 4B | Expressive and light | 6.1 GB | Its models ran on a 24 GB Mac, expected to run on 16 GB |
+| 8 GB | **Small** | Qwen3.5 2B | Light | 3.9 GB | Experimental |
 
-The app reads your memory and chooses. To choose yourself, use `TUTOR_SIZE=small ./start.sh` or `TUTOR_SIZE=full ./start.sh`.
+The app reads your memory and chooses. To choose yourself, put `TUTOR_SIZE=small`, `full` or `large` before the command, for example `TUTOR_SIZE=full ./start.sh`.
 
 > [!NOTE]
-> The full version was tested on one machine, an M5 Pro with 24 GB. The small version ran on the same Mac: a level test and a call used up to 2.7 GB. Nobody tried it on a real 8 GB Mac yet.
+> All the tests ran on one machine, an M5 Pro with 24 GB. There, a level test with the large version used 7.3 GB, with a peak of 8.3 GB, and swap did not grow. The large version needs about 10.7 GB of free memory for a call with the 9B teacher. A level test and a call with the small version used up to 2.7 GB. Nobody tried the app on a real 16 GB or 8 GB Mac yet.
 
 <details>
 <summary><b>Set it up by hand</b></summary>
 <br>
 
-You need a Mac with Apple Silicon, 12 GB of free disk space (8 GB for the small version), Node.js 20+, [`uv`](https://docs.astral.sh/uv/) and `ffmpeg`.
+You need a Mac with Apple Silicon, enough free disk space (17 GB for the large version, 11 GB for the full one, 8 GB for the small one), Node.js 20+, [`uv`](https://docs.astral.sh/uv/) and `ffmpeg`.
 
 ```bash
 brew install node uv ffmpeg     # only what you do not have yet
@@ -125,7 +127,7 @@ cd local-tutor
 ./start.sh
 ```
 
-The first start installs the dependencies and downloads the models: 7.2 GB, or 3.9 GB for the small version. Then it opens **http://localhost:3000**. Allow the microphone, take the level test, and start talking. Stop it with <kbd>Ctrl</kbd>+<kbd>C</kbd>. If port 3000 is busy, use `PORT=3001 ./start.sh`.
+The first start installs the dependencies and downloads the models: 12.1 GB for the large version, 6.1 GB for the full one, 3.9 GB for the small one. Then it opens **http://localhost:3000**. Allow the microphone, take the level test, and start talking. Stop it with <kbd>Ctrl</kbd>+<kbd>C</kbd>. If port 3000 is busy, use `PORT=3001 ./start.sh`.
 
 </details>
 
@@ -158,7 +160,7 @@ Lost? Ask for the explanation in Portuguese.
 
 ### Fix the sounds that give you away
 
-Read a sentence aloud. The app marks the words with sounds that Brazilian speakers often change, and tells you what to do with your mouth.
+Read a sentence aloud. The app marks only the letters with a sound that Brazilian speakers often change, and tells you what to do with your mouth. When it is not sure, it asks for one more try.
 
 Ten groups of sounds, from *think* to the extra "ee" in *Facebook*.
 
@@ -166,7 +168,7 @@ Ten groups of sounds, from *think* to the extra "ee" in *Facebook*.
 <td width="50%">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/pronunciation-dark.webp">
-  <img src="docs/images/pronunciation-light.webp" width="100%" alt="The sentence 'I think the bath is ready', with 'think' and 'bath' marked in red, the sound that was heard, and a tip for each word.">
+  <img src="docs/images/pronunciation-light.webp" width="100%" alt="The sentence 'I think the bath is ready', with the 'th' of 'think' and 'bath' marked in red, what was said and what to say in normal letters, and a tip for each word.">
 </picture>
 </td>
 </tr>
@@ -213,9 +215,11 @@ Your level by skill, the score of each lesson, this week against last week, and 
 </picture>
 </p>
 
-Twelve handwritten lessons, from *Introduce yourself to the team* to *Negotiate an offer*. Each one takes about 15 minutes and has five parts: listening, vocabulary, grammar, speaking and a live conversation. When you have made mistakes before, the lesson starts with up to three of them.
+Your level test decides what you study first. The local teacher writes **your plan** from your scores and your most frequent mistakes, and then writes each lesson. The focus starts with your weakest skill and changes every three lessons.
 
-After every third lesson, the tutor writes a new one around your most frequent recent mistake. You can also ask for any situation: *"a call with a client who is angry"*.
+Each lesson takes about 15 minutes and has five parts: listening, vocabulary, grammar, speaking and a live conversation. It starts with up to three of your own past mistakes. Before a lesson is saved, the app checks its translations, its phrases and its grammar examples. A small model still makes mistakes sometimes, so please [report a bad lesson](https://github.com/pauloemmanuel/local-tutor/issues). If the teacher cannot write one yet, you get one of twelve ready-made lessons.
+
+You can also ask for any situation: *"a call with a client who is angry"*.
 
 ### Every new lesson gets its own picture
 
@@ -267,23 +271,23 @@ Everything in this diagram runs on your Mac: a React page, a FastAPI server on `
 
 ### Models and memory
 
-The full version:
-
-| Part | Model | Memory in use, about | Free memory to start |
+| Part | Model | Version | Memory in use, about |
 | --- | --- | --- | --- |
-| Teacher | [`Qwen3.5-4B-MLX-4bit`](https://huggingface.co/mlx-community/Qwen3.5-4B-MLX-4bit) | 3 GB | 4.5 GB |
-| Transcriber | [`whisper-large-v3-turbo`](https://huggingface.co/mlx-community/whisper-large-v3-turbo) | 1.6 GB | 2.5 GB |
-| Pronunciation ear | [`wav2vec2-lv-60-espeak-cv-ft`](https://huggingface.co/facebook/wav2vec2-lv-60-espeak-cv-ft), with OpenPronounce and our own comparison | 1.5 GB | 2.5 GB |
-| English voice | [`chatterbox-turbo-4bit`](https://huggingface.co/mlx-community/chatterbox-turbo-4bit) | 1 GB | 2.2 GB |
-| Portuguese, second speaker and slow speech | [`Kokoro-82M-bf16`](https://huggingface.co/mlx-community/Kokoro-82M-bf16) | 0.4 GB | 1 GB |
+| Teacher | [`Qwen3.5-9B-MLX-4bit`](https://huggingface.co/mlx-community/Qwen3.5-9B-MLX-4bit) | Large | 5.2 GB |
+| | [`Qwen3.5-4B-MLX-4bit`](https://huggingface.co/mlx-community/Qwen3.5-4B-MLX-4bit) | Full, and the reserve teacher of Large | 3 GB |
+| | [`Qwen3.5-2B-MLX-4bit`](https://huggingface.co/mlx-community/Qwen3.5-2B-MLX-4bit) | Small | 1.8 GB |
+| Transcriber | [`whisper-large-v3-turbo-q4`](https://huggingface.co/mlx-community/whisper-large-v3-turbo-q4) | All | 0.5 GB |
+| Pronunciation ear | [`wav2vec2-lv-60-espeak-cv-ft`](https://huggingface.co/facebook/wav2vec2-lv-60-espeak-cv-ft), with OpenPronounce and our own comparison | All | 1.3 GB |
+| English voice | [`chatterbox-turbo-4bit`](https://huggingface.co/mlx-community/chatterbox-turbo-4bit) | Large and Full | 1 GB |
+| Light voice, also for Portuguese | [`Kokoro-82M-bf16`](https://huggingface.co/mlx-community/Kokoro-82M-bf16) | All | 0.4 GB |
 
-The small version uses [`Qwen3.5-2B-MLX-4bit`](https://huggingface.co/mlx-community/Qwen3.5-2B-MLX-4bit), [`whisper-large-v3-turbo-q4`](https://huggingface.co/mlx-community/whisper-large-v3-turbo-q4), the same pronunciation ear and only the Kokoro voice. The ear loads alone, in place of the other models. Its memory limits are estimates, not measurements: 2.3 GB free to start the teacher, for example.
+When a Mac has no free memory, it uses the SSD as memory. This is called swap: it is slow, and it wears the SSD. The app is built to avoid it:
 
-The app is careful with your memory and your SSD:
-
-- Models load only when needed, and leave after 10 minutes without use.
-- Before it loads a model, it checks the free memory. If there is not enough, it unloads its own idle models first. If that does not help, the page tells you, instead of pushing the Mac into swap.
-- When memory is short, the light voice speaks for everybody. In a call with the teacher already loaded, the transcriber and the light voice can start with less: 1.6 GB and 0.35 GB in the full version.
+- **It keeps some memory for the system.** Before it loads a model, the app checks that about 10% of your memory (at least 1 GB) will still be free for macOS and your other apps.
+- **It steps down when memory is short.** First its own idle models leave. Then the large version uses the 4B teacher instead of the 9B, and the light voice speaks instead of the expressive one. If a call still does not fit, the teacher works alone and you type. If that does not fit either, nothing loads: the page says how much memory is missing and which app to close.
+- **It stops adding.** If swap grows while its models are loaded, the app unloads the ones it can before it loads anything else.
+- Models load only when needed, and leave after 10 minutes without use. The 9B leaves after 3 minutes if memory is short.
+- In the small version, the pronunciation ear loads alone, in place of the other models.
 - A bar at the bottom shows memory, swap, CPU and SSD writes. Open it to see which apps use the most memory.
 
 <details>
@@ -342,8 +346,8 @@ Set them as environment variables, for example `PORT=3001 ./start.sh`.
 | `PORT` | `3000` | Port of the page |
 | `ENGLISH_DIR` | `~/english` | Folder with your files |
 | `TUTOR_IDLE_MINUTES` | `10` | Minutes without use before the models leave memory |
-| `TUTOR_SIZE` | by memory | `full` or `small`. Without it, a Mac with less than 16 GB gets the small version |
-| `TUTOR_MODEL` | from the size | Teacher model. `mlx-community/Qwen3.5-9B-MLX-4bit` is better, but uses about 6 GB. The memory check still uses the numbers of the chosen size |
+| `TUTOR_SIZE` | by memory | `large`, `full` or `small`. Without it: large from 24 GB, full from 16 GB, small below |
+| `TUTOR_MODEL` | from the size | Another teacher model. The memory check still uses the numbers of the chosen size, and there is no lighter teacher to step down to |
 
 ## Development
 
@@ -360,12 +364,13 @@ ear/.venv/bin/python ear/practice.py                 # pronunciation practice in
 ```text
 ear/                  Python: the server and the models
   server.py           API, model loading, memory check
-  models.py           full or small: which models, how much memory
+  models.py           large, full or small: which models, how much memory
   teacher.py          prompts: conversation, corrections, notes, lessons
   memory.py           the graph memory
   ear.py              pronunciation: expected sound or typical mistake
   voice.py            the voices
-  course.py           the twelve lessons and the level test
+  study.py            the study plan: what to train now, and why
+  course.py           the level test and twelve backup lessons
   level.py            how the level moves
   picture.py          the teacher chooses the scene of a lesson
   store.py            the files in ~/english
@@ -380,6 +385,8 @@ start.sh              installs, downloads, builds and opens the app
 </details>
 
 ## Contributing
+
+See what changed in each version in the [changelog](CHANGELOG.md).
 
 Issues and pull requests are welcome. Reports from other Macs help a lot: tell the chip, the memory and what happened. Please keep two rules: everything stays local, and the quick tests pass.
 

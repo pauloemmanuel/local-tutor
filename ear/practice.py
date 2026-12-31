@@ -96,7 +96,7 @@ def exercise(sentence, workdir):
                 break
             continue
         attempt += 1
-        wrong = ear.listen(waveform, sentence)
+        wrong = [f for f in ear.listen(waveform, sentence) if f.sure]
         first = wrong if first is None else first
         if not wrong:
             print("   Good! I found no mistake in the sounds I check.")
@@ -129,7 +129,7 @@ def main():
         if reasons:
             print(f"Cannot judge: {'; '.join(reasons)}")
             return 2
-        wrong = ear.listen(waveform, args.text)
+        wrong = [f for f in ear.listen(waveform, args.text) if f.sure]
         show(wrong)
         print(f"{len(wrong)} mistake(s) found.")
         return 0

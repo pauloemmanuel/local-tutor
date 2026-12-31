@@ -4,15 +4,19 @@ import { api } from '../services/api';
 import { useAudioRecorder } from '../hooks/useAudioRecorder';
 import { useConversation } from '../hooks/useConversation';
 import { Teacher } from './art';
+import { Feedback, JudgedSentence } from './Judged';
 import LessonPicture from './picture';
 import { CallBar, Messages, Stage } from './Conversation';
 import { Button, Input, Listen, Meter, MicButton, Notice, Panel, SKILLS, Steps, Working } from './ui';
 
 const STEPS = ['listen', 'words', 'grammar', 'speak', 'talk'];
 const TURNS = 4;
+const turnsOf = (lesson) => (lesson.focus === 'talk' ? 6 : TURNS); // the study plan asks for a longer conversation
 const percent = (right, total) => Math.round((100 * right) / Math.max(1, total));
 const words = (text) => text.toLowerCase().replace(/[^a-z' ]/g, ' ').split(/\s+/).filter(Boolean);
 const bare = (text) => text.toLowerCase().replace(/[’']/g, "'").replace(/[^a-z0-9' ]/g, '').replace(/\s+/g, ' ').trim();
+
+const voiceOf = (line) => [line.text, { who: line.who === 'you' ? 'teacher' : 'other' }];
 
 const Title = ({ children, sub }) => (
   <header className="mb-6">
@@ -70,6 +74,7 @@ function Review({ items, onDone }) {
 
 function ListenStep({ lesson, onScore, onError }) {
   const [line, setLine] = useState(-1);
+  const [sounding, setSounding] = useState(false);
   const [heard, setHeard] = useState(false);
   const [show, setShow] = useState(false);
   const [results, setResults] = useState([]);
@@ -79,11 +84,16 @@ function ListenStep({ lesson, onScore, onError }) {
   const play = async () => {
     run.current += 1;
     const mine = run.current;
+    setSounding(false);
     try {
       for (let i = 0; i < lesson.dialogue.length; i += 1) {
         if (run.current !== mine) return;
         setLine(i);
-        await api.say(lesson.dialogue[i].text, { who: lesson.dialogue[i].who === 'you' ? 'teacher' : 'other' });
+        const [text, options] = voiceOf(lesson.dialogue[i]);
+        await api.say(text, { ...options, onPlay: () => {
+          setSounding(true);
+          api.prepare(lesson.dialogue.slice(i + 1, i + 2).map(voiceOf)); // no pause before the next line
+        } });
       }
     } catch (e) {
       onError(e.message);
@@ -106,7 +116,7 @@ function ListenStep({ lesson, onScore, onError }) {
       </div>
       <Button size="lg" skill="listen" onClick={line >= 0 ? stop : play}>
         {line >= 0 ? <Square className="h-5 w-5" /> : <Play className="h-5 w-5" />}
-        {line >= 0 ? 'Stop' : heard ? 'Play it again' : 'Play the conversation'}
+        {line >= 0 ? (sounding ? 'Stop' : 'Preparing the audio…') : heard ? 'Play it again' : 'Play the conversation'}
       </Button>
       <ol className="my-8 space-y-2" aria-label="Conversation">
         {lesson.dialogue.map((d, i) => (
@@ -194,12 +204,15 @@ function GrammarStep({ lesson, onScore, onError }) {
       <div>
         <Title>{grammar.title}</Title>
         <p className="mb-6 max-w-prose text-lg leading-relaxed">{grammar.idea}</p>
-        <ul className="space-y-4 rounded-xl bg-grammar-soft p-5 md:p-6">
-          {grammar.examples.map((e) => (
-            <li key={e.en}><span className="block text-soft" lang="pt-BR">{e.pt}</span><span className="align-middle text-xl font-bold">{e.en}</span> <Listen text={e.en} /></li>
-          ))}
-        </ul>
-        <div className="mt-6"><Button size="lg" skill="grammar" onClick={() => setAt(0)}>Practice<ArrowRight className="h-5 w-5" /></Button></div>
+        {grammar.examples.length > 0 && (
+          <ul className="space-y-4 rounded-xl bg-grammar-soft p-5 md:p-6">
+            {grammar.examples.map((e) => (
+              <li key={e.en}><span className="block text-soft" lang="pt-BR">{e.pt}</span><span className="align-middle text-xl font-bold">{e.en}</span> <Listen text={e.en} /></li>
+            ))}
+          </ul>
+        )}
+        {/* Without good exercises there is only the rule, and no score. */}
+        <div className="mt-6"><Button size="lg" skill="grammar" onClick={() => (grammar.exercises.length ? setAt(0) : onScore(null))}>{grammar.exercises.length ? 'Practice' : 'Continue'}<ArrowRight className="h-5 w-5" /></Button></div>
       </div>
     );
   }
@@ -242,16 +255,23 @@ function GrammarStep({ lesson, onScore, onError }) {
 }
 
 function SpeakStep({ lesson, onScore, onError }) {
-  const lines = useMemo(() => lesson.dialogue.filter((d) => d.who === 'you').map((d) => d.text).slice(0, 4), [lesson]);
+  const lines = useMemo(() => {
+    const mine = lesson.dialogue.filter((d) => d.who === 'you').map((d) => d.text);
+    if (lesson.focus !== 'speak') return mine.slice(0, 4);
+    // The study plan asks for more speaking: every line, and the phrases that are not in them.
+    return [...mine, ...lesson.phrases.map((p) => p.en).filter((en) => !mine.some((m) => bare(m).includes(bare(en))))].slice(0, 8);
+  }, [lesson]);
   const [at, setAt] = useState(0);
   const [best, setBest] = useState({});
   const [last, setLast] = useState(null);
+  const [before, setBefore] = useState(null);
   const [work, setWork] = useState(false);
   const mic = useAudioRecorder(async (blob) => {
     setWork(true);
     onError('');
     try {
       const result = await api.pronounce(blob, lines[at], lesson.id);
+      if (last && !last.reasons.length) setBefore(last);
       setLast(result);
       if (!result.reasons.length) {
         const score = Math.max(0, 100 - 35 * result.findings.length);
@@ -262,20 +282,18 @@ function SpeakStep({ lesson, onScore, onError }) {
     }
     setWork(false);
   }, onError);
-  const wrong = new Set(last?.findings.map((f) => f.position));
   const done = Object.values(best);
   const next = () => {
     if (at + 1 === lines.length) return onScore(percent(done.reduce((a, b) => a + b, 0), done.length * 100));
     setLast(null);
+    setBefore(null);
     return setAt(at + 1);
   };
   return (
     <div className="text-center">
-      <p className="mb-6 text-soft">Your sentences in the conversation, {at + 1} of {lines.length}. Listen, then say it.</p>
+      <p className="mb-6 text-soft">Your sentences, {at + 1} of {lines.length}. Listen, then say it.</p>
       <p className="text-2xl font-bold leading-relaxed md:text-3xl">
-        {lines[at].split(' ').map((w, i) => (
-          <span key={`${at}-${i}`} className={!last || last.reasons.length ? '' : wrong.has(i) ? 'text-bad underline decoration-4 underline-offset-8' : 'text-good'}>{w} </span>
-        ))}
+        <JudgedSentence text={lines[at]} result={work ? null : last} locked={work || mic.isRecording} />
       </p>
       <div className="mt-3"><Listen text={lines[at]} /><Listen text={lines[at]} slow label="Slowly" /></div>
       <div className="my-8 flex flex-col items-center gap-3">
@@ -284,8 +302,8 @@ function SpeakStep({ lesson, onScore, onError }) {
       </div>
       <div className="space-y-3 text-left" aria-live="polite">
         {last?.reasons.length > 0 && <Notice tone="warn">I could not judge that one: {last.reasons.join('; ')}. Try again.</Notice>}
-        {last && !last.reasons.length && !last.findings.length && <Notice tone="good">I found no mistake in the sounds I check.</Notice>}
-        {last?.findings.map((f) => <Notice key={f.position + f.sound} tone="warn"><strong>{f.word}</strong> <Listen text={f.word} slow /><span className="block">{f.hint}</span></Notice>)}
+        {last && !last.reasons.length && !last.findings.length && !last.unsure.length && <Notice tone="good">I found no mistake in the sounds I check.</Notice>}
+        {last && !work && <Feedback text={lines[at]} result={last} before={before} />}
       </div>
       {best[at] !== undefined && !work && !mic.isRecording && (
         <div className="mt-6"><Button size="lg" skill="speak" onClick={next}>Continue<ArrowRight className="h-5 w-5" /></Button></div>
@@ -295,6 +313,7 @@ function SpeakStep({ lesson, onScore, onError }) {
 }
 
 function TalkStep({ lesson, active, onScore, onError }) {
+  const turns = turnsOf(lesson);
   const [messages, setMessages] = useState([]);
   const [problem, setProblem] = useState(null);
   const end = useRef(null);
@@ -320,7 +339,7 @@ function TalkStep({ lesson, active, onScore, onError }) {
     const total = checked.reduce((n, m) => n + words(m.content).length, 0);
     const mistakes = checked.reduce((n, m) => n + m.corrections.length, 0);
     // Very short answers show little English: 10 words per turn is the full score.
-    const effort = Math.min(1, total / (TURNS * 10));
+    const effort = Math.min(1, total / (turns * 10));
     return Math.round(100 * Math.max(0, 1 - (4 * mistakes) / Math.max(1, total)) * (0.5 + 0.5 * effort));
   };
   return (
@@ -353,8 +372,8 @@ function TalkStep({ lesson, active, onScore, onError }) {
         {live ? <CallBar talk={talk} /> : <Button size="lg" skill="talk" onClick={start}>Start the call</Button>}
       </div>
       {live && <div className="mt-3 flex flex-wrap items-center gap-4 border-t-2 border-line pt-6">
-        <Button size="lg" variant={checked.length < TURNS ? 'quiet' : 'primary'} skill="talk" disabled={talk.phase === 'thinking' || checked.length < TURNS} onClick={() => { talk.close(); onScore(score()); }}>Finish the lesson</Button>
-        {mine.length < TURNS && <span className="text-soft">{TURNS - mine.length} more {TURNS - mine.length === 1 ? 'answer' : 'answers'} to finish</span>}
+        <Button size="lg" variant={checked.length < turns ? 'quiet' : 'primary'} skill="talk" disabled={talk.phase === 'thinking' || checked.length < turns} onClick={() => { talk.close(); onScore(score()); }}>Finish the lesson</Button>
+        {mine.length < turns && <span className="text-soft">{turns - mine.length} more {turns - mine.length === 1 ? 'answer' : 'answers'} to finish</span>}
       </div>}
     </div>
   );
@@ -431,6 +450,16 @@ export default function LessonPlayer({ id, active, onClose, onError }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
   useEffect(() => { top.current?.scrollIntoView({ block: 'start' }); }, [step, warm]);
+
+  const inStep = Boolean(active && lesson && step < STEPS.length);
+  useEffect(() => (inStep ? api.doing('lesson') : undefined), [inStep]);
+  // The first sound, also during the warm-up.
+  useEffect(() => {
+    if (!inStep) return undefined;
+    if (step === 0) api.prepare([voiceOf(lesson.dialogue[0])]);
+    else api.ready('voice');
+    return () => { api.prepare([]); };
+  }, [inStep]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const finish = (score) => {
     api.silence();

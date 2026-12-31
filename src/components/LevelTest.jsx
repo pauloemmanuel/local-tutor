@@ -3,6 +3,7 @@ import { ArrowRight, Volume2 } from 'lucide-react';
 import { api } from '../services/api';
 import { clock, useAudioRecorder } from '../hooks/useAudioRecorder';
 import { Teacher } from './art';
+import TeacherLine from './TeacherLine';
 import { Button, Meter, MicButton, Panel, SKILLS, Steps, Working } from './ui';
 
 const KEY = 'local-tutor:level-test';
@@ -19,20 +20,32 @@ const count = (text) => text.trim().split(/\s+/).filter(Boolean).length;
 const saved = () => {
   try {
     const old = JSON.parse(localStorage.getItem(KEY));
-    return Date.now() - old.started < DAY ? old : EMPTY;
+    return old.done || Date.now() - old.started < DAY ? { ...old, left: false } : EMPTY; // finished, it only waits for the teacher
   } catch {
     return EMPTY;
   }
 };
 
+/** A test that was open when the page closed. */
+export const unfinished = () => {
+  try {
+    return saved().part !== 'intro' && !JSON.parse(localStorage.getItem(KEY)).left;
+  } catch {
+    return false;
+  }
+};
+
 /** The full level test: questions, writing, pronunciation and a spoken interview. It can be taken again with other questions. */
-export default function LevelTest({ again, onClose, onError }) {
+export default function LevelTest({ again, active = true, onClose, onError }) {
   const [t, setT] = useState(saved);
   const [work, setWork] = useState('');
   const [heard, setHeard] = useState({}); // text: how many times it really played
   const [playing, setPlaying] = useState('');
+  const [sounding, setSounding] = useState(false); // false: the sound is still being made
   const [note, setNote] = useState('');
   const [result, setResult] = useState(null);
+  const [waiting, setWaiting] = useState(null); // no memory for the teacher at the end: { message }
+  const [teacher, setTeacher] = useState(null);
   const { test } = t;
   const heading = useRef(null);
   const moved = useRef(false);
@@ -44,6 +57,8 @@ export default function LevelTest({ again, onClose, onError }) {
     moved.current = false;
   }, [t.part, t.at]);
   useEffect(() => () => api.silence(), []);
+  const testing = active && t.part !== 'intro' && !result;
+  useEffect(() => (testing ? api.doing('test') : undefined), [testing]);
 
   const attempt = async (label, job) => {
     setWork(label);
@@ -58,8 +73,9 @@ export default function LevelTest({ again, onClose, onError }) {
   const play = async (text) => {
     onError('');
     setPlaying(text);
+    setSounding(false);
     try {
-      if (await api.say(text)) setHeard((all) => ({ ...all, [text]: (all[text] || 0) + 1 }));
+      if (await api.say(text, { onPlay: () => setSounding(true) })) setHeard((all) => ({ ...all, [text]: (all[text] || 0) + 1 }));
     } catch (e) {
       onError(e.message);
     }
@@ -69,6 +85,14 @@ export default function LevelTest({ again, onClose, onError }) {
   const times = (question && heard[question.say]) || 0;
   const sentence = t.part === 'read' && test.read[t.at];
   const topic = t.part === 'speak' && test.speak[t.at];
+
+  // The questions have a fixed order, so the next listening one is known. Only "I don't know" can end the part before it.
+  const soon = !active ? [] : question ? test.questions.slice(t.at).filter((q) => q.say).slice(0, question.say ? 2 : 1).map((q) => [q.say]) : topic ? [[topic]] : [];
+  useEffect(() => { api.prepare(soon); }, [active, t.part, t.at, test]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { api.prepare([]); }, []);
+  const enough = count(t.writing) >= 40;
+  const next = !active ? '' : t.part === 'writing' && enough ? 'ear' : topic && t.at === 0 ? 'transcriber' : '';
+  useEffect(() => { if (next) api.ready(next); }, [next]);
 
   const answer = (option) => {
     api.silence();
@@ -80,12 +104,43 @@ export default function LevelTest({ again, onClose, onError }) {
     if (last || (levelEnds && misses >= 4)) go({ answers, part: 'writing', at: 0, misses: 0 });
     else go({ answers, at: t.at + 1, misses: levelEnds ? 0 : misses });
   };
-  const finish = (all) => attempt('Studying your answers. This takes about 20 seconds…', async () => {
+  const judge = (all, fits) => attempt('Studying your answers. This takes about 20 seconds…', async () => {
     const { answers, writing, speaking, seconds, sounds } = all;
-    const found = await api.finishTest({ answers, writing, speaking, seconds, sounds });
-    localStorage.removeItem(KEY);
-    setResult(found);
+    try {
+      const found = await api.finishTest({ answers, writing, speaking, seconds, sounds });
+      localStorage.removeItem(KEY);
+      setResult(found);
+    } catch (e) {
+      if (e.status !== 409) {
+        setWaiting(null);
+        throw e;
+      }
+      setWaiting({ message: fits ? e.message : '' }); // the line about the teacher does not know this reason
+    }
   });
+  const finish = (all) => {
+    go({ ...all, done: true });
+    return judge(all);
+  };
+  useEffect(() => { if (t.done) judge(t); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Also while the student is in another window, closing apps.
+  useEffect(() => {
+    if (!waiting) return undefined;
+    let alive = true;
+    let timer;
+    const look = async () => {
+      const now = await api.teacher().catch(() => null);
+      if (!alive) return;
+      if (now?.teacher && !now.loading) judge(t, true);
+      else timer = setTimeout(look, 5000);
+    };
+    timer = setTimeout(look, 5000);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [waiting]); // eslint-disable-line react-hooks/exhaustive-deps
+  const leave = () => {
+    localStorage.setItem(KEY, JSON.stringify({ ...t, left: true }));
+    onClose();
+  };
   const mic = useAudioRecorder((blob) => attempt(sentence ? 'Listening to your sounds…' : 'Writing down what you said…', async () => {
     if (sentence) {
       const { reasons, findings } = await api.pronounce(blob, sentence, 'level-test');
@@ -147,18 +202,35 @@ export default function LevelTest({ again, onClose, onError }) {
           ))}
         </ol>
         <p className="text-soft">Do it alone, without a translator. When you don't know, say so: a guess gives you the wrong lessons.</p>
+        <TeacherLine active={active} test="start" onLook={setTeacher} />
         {work ? <Working>{work}</Working> : (
           <div className="flex flex-wrap gap-3">
-            <Button size="lg" onClick={() => attempt('Preparing the test…', async () => { const drawn = await api.drawTest(); setT({ ...EMPTY, test: drawn, part: 'quiz', started: Date.now() }); })}>Start the test</Button>
+            <Button size="lg" onClick={() => { api.ready('voice'); attempt('Preparing the test…', async () => { const drawn = await api.drawTest(); setT({ ...EMPTY, test: drawn, part: 'quiz', started: Date.now(), teacher: teacher?.teacher }); }); }}>{teacher && !teacher.teacher && !teacher.loading ? 'Start anyway' : 'Start the test'}</Button>
             {again && <Button size="lg" variant="ghost" onClick={onClose}>Not now</Button>}
           </div>
         )}
       </Frame>
     );
   }
+  const exit = again && !work && !mic.isRecording && <Button variant="ghost" className="-ml-5" onClick={leave}>Leave the test. Your place is saved</Button>;
+  if (t.done) {
+    return (
+      <Frame>
+        <h2 className="text-2xl font-extrabold leading-snug">{waiting ? 'Your answers are safe' : 'The test is finished'}</h2>
+        {waiting && (
+          <>
+            <p>Your level comes by itself as soon as a teacher fits in the memory. You can also close this page and come back later.</p>
+            {waiting.message && <p className="rounded-lg bg-warn-soft p-4">{waiting.message}</p>}
+            <TeacherLine active={active} test="end" />
+          </>
+        )}
+        {work ? <Working>{work}</Working> : !waiting && <Button size="lg" onClick={() => judge(t)}>See my level</Button>}
+        {exit}
+      </Frame>
+    );
+  }
   const step = PARTS.findIndex(([id]) => id === t.part);
   const total = t.part === 'quiz' ? test.questions.length : 3;
-  const enough = count(t.writing) >= 40;
   const speaker = (
     <div className="flex flex-wrap items-center gap-4">
       <MicButton size="lg" recording={mic.isRecording} disabled={Boolean(work)} onClick={() => { api.silence(); mic.toggle(); }} />
@@ -171,7 +243,7 @@ export default function LevelTest({ again, onClose, onError }) {
       {question && (
         <>
           <p className="flex justify-between gap-4"><strong className={`text-${question.skill}`}>{SKILLS[question.skill].label}</strong><span className="tabular-nums text-soft">Question {t.at + 1} of {total}</span></p>
-          {question.say && <Button variant="quiet" size="lg" disabled={times >= 2 || playing === question.say} onClick={() => play(question.say)}><Volume2 className="h-5 w-5" />{times ? `Listen again (${2 - times} left)` : 'Listen'}</Button>}
+          {question.say && <Button variant="quiet" size="lg" disabled={times >= 2 || playing === question.say} onClick={() => play(question.say)}><Volume2 className="h-5 w-5" />{playing === question.say && !sounding ? 'Preparing the audio…' : times ? `Listen again (${2 - times} left)` : 'Listen'}</Button>}
           <h2 ref={heading} tabIndex={-1} className="text-2xl font-extrabold leading-snug outline-none">{question.question}</h2>
           <div className="grid gap-3">
             {question.options.map((option, i) => (
@@ -206,16 +278,19 @@ export default function LevelTest({ again, onClose, onError }) {
         <>
           <p className="text-soft">Question {t.at + 1} of {total}. Answer like in a real interview, for 30 to 60 seconds.</p>
           <h2 ref={heading} tabIndex={-1} className="text-2xl font-extrabold leading-snug outline-none md:text-3xl">{topic}</h2>
-          <Button variant="quiet" onClick={() => play(topic)}><Volume2 aria-hidden className="h-5 w-5" />Listen to the question</Button>
+          <Button variant="quiet" disabled={playing === topic && !sounding} onClick={() => play(topic)}><Volume2 aria-hidden className="h-5 w-5" />{playing === topic && !sounding ? 'Preparing the audio…' : 'Listen to the question'}</Button>
           {speaker}
         </>
       )}
+      {t.teacher && <TeacherLine active={active} test="during" unless={t.teacher} />}
+      <span role="status" className="sr-only">{playing && !sounding ? 'Preparing the audio…' : ''}</span>
       {note && <p role="alert" className="rounded-lg bg-warn-soft p-4">{note}</p>}
       {t.part === 'speak' && (work && !topic ? <Working>{work}</Working> : (
         <Button variant={topic ? 'ghost' : undefined} className={topic ? '-ml-5 text-left' : ''} disabled={Boolean(work) || mic.isRecording} onClick={() => finish(t)}>
           {topic ? "I can't speak now. Finish without the interview" : 'See my level'}
         </Button>
       ))}
+      {exit}
     </Frame>
   );
 }

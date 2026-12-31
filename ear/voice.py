@@ -1,7 +1,8 @@
 """The teacher's voices. The teacher model only writes; these small models read it aloud, one specialist per language.
 
 English: Chatterbox Turbo (0.9 GB), expressive, close to a person. It borrows its timbre from a synthetic American voice.
-Portuguese, second speakers and slow repetition: Kokoro (0.3 GB), clear and very fast, with real speed control.
+Portuguese, second speakers and single words: Kokoro (0.3 GB), clear and very fast.
+There is no slow voice here: the page stretches the finished sound. A lower speed makes Kokoro say "a three".
 """
 
 import io
@@ -14,9 +15,10 @@ import teacher
 
 RATE = 24000
 PEOPLE = {"teacher": "af_heart", "other": "am_michael"}
+# For one word alone, to copy its sound: the best of 11 voices in 49 words, 41 right each, and only 4 wrong in both ("mouth" is "mouse" in the first).
+WORD = ("af_bella", "af_kore")
 PORTUGUESE = "pf_dora"
 SPEED = {"A1": 0.85, "A2": 0.88, "B1": 0.94, "B2": 1.0, "C1": 1.05}
-SLOW = 0.72
 TIMBRE = ("Hi, it's good to see you again. Take a seat, and tell me how your week went. "
           "I'd love to hear what you built, and what gave you trouble along the way.")
 _models = {}
@@ -68,27 +70,54 @@ def _trim(audio):
     return audio[max(0, loud[0] - 480):loud[-1] + 1200] if len(loud) else audio
 
 
-def _say(language, text, who, slow, level, expressive=True):
+def _say(language, text, who, level, expressive=True):
     if language == "pt":
         return _light(text, PORTUGUESE, language="p")
-    if expressive and who == "teacher" and not slow and len(text.split()) > 1:
+    if expressive and who == "teacher" and len(text.split()) > 1:
         try:
             return _expressive(text)
         except Exception as error:
             print(f"Expressive voice: {error!r}. Using the light one.", flush=True)
-    return _light(text, PEOPLE[who], SLOW if slow else SPEED.get(level, 1.0))
+    if len(text.split()) <= 2:  # like "Three.", at normal speed: with less, an extra sound comes before a word alone
+        text = text.strip()
+        return _light(text[:1].upper() + text[1:] + ("" if text[-1:] in ".!?" else "."), PEOPLE[who])
+    return _light(text, PEOPLE[who], SPEED.get(level, 1.0))
 
 
-def speak(text, who="teacher", slow=False, level="B1", expressive=True):
+def _for_ear(audio):
+    """The same sound at the 16 kHz of the ear and the transcriber, with a little silence around it."""
+    from scipy.signal import resample_poly
+
+    return np.pad(resample_poly(audio, 2, 3), 6000).astype(np.float32)
+
+
+def _word(text, expressive, good):
+    """One word, to copy, like "Three.": with less speed an extra sound comes before it. When ``good`` says no, another voice tries."""
+    text, first = text[:1].upper() + text[1:] + ("" if text[-1:] in ".!?" else "."), None
+    for who in (*WORD, *["expressive"] * expressive):
+        try:
+            audio = _trim(_expressive(text) if who == "expressive" else _light(text, who))
+        except Exception:
+            if first is None:
+                raise
+            break
+        first = audio if first is None else first
+        if not good or good(_for_ear(audio), text.rstrip(".!?")):
+            return audio
+    return first
+
+
+def speak(text, who="teacher", level="B1", expressive=True, good=None):
     """A WAV file, in memory. Without ``expressive`` the light voice says everything: the memory is short."""
     import soundfile
 
-    key = (text, who, slow, level, expressive)
+    key = (text, who, level, expressive)
     if key not in _known:
         rest, breath = np.zeros(int(RATE * 0.22), np.float32), np.zeros(int(RATE * 0.03), np.float32)
         parts = []
         for language, part in segments(text) or [("en", text)]:
-            audio = _trim(_say(language, part, who, slow, level, expressive))
+            alone = language == "en" and who == "teacher" and len(text.split()) == 1
+            audio = _word(part, expressive, good) if alone else _trim(_say(language, part, who, level, expressive))
             loud = float(np.sqrt(np.mean(audio ** 2))) if len(audio) else 0
             parts += [np.clip(audio * (0.08 / loud), -0.98, 0.98) if loud > 1e-4 else audio, rest if part[-1] in ".!?…" else breath]  # same volume for every voice
         file = io.BytesIO()
@@ -100,7 +129,7 @@ def speak(text, who="teacher", slow=False, level="B1", expressive=True):
 
 
 def load(expressive=True):
-    _say("en", "Hello there, are you ready?", "teacher", False, "B1", expressive)  # not speak(): it can answer from _known without a model
+    _say("en", "Hello there, are you ready?", "teacher", "B1", expressive)  # not speak(): it can answer from _known without a model
 
 
 def unload(keep_light=False):

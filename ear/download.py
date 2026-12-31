@@ -9,7 +9,7 @@ from huggingface_hub import model_info, snapshot_download
 
 import models
 
-REPOS = models.repos(models.current, models.TEACHER)
+REPOS = models.repos(models.current, models.TEACHERS)
 DONE = ".complete"  # written inside a snapshot when all of it arrived: an interrupted download also leaves a snapshot
 
 
@@ -20,9 +20,14 @@ def _cached(repo):
         return None
 
 
+def complete(repo):
+    before = _cached(repo)
+    return bool(before and (before / DONE).exists())
+
+
 def ensure(repo):
     before = _cached(repo)
-    if before and (before / DONE).exists():
+    if complete(repo):
         return
     print(f"Checking {repo} and downloading what is missing...", flush=True)
     try:

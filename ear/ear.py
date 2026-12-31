@@ -18,14 +18,29 @@ from dataclasses import dataclass
 import numpy as np
 import torch
 
+import letters
+import respell
 from openpronounce import assess, phones
 
-# Log-likelihood advantage the mistake needs before we report it (0 = equally likely).
-THRESHOLD = 0.0
+# Log-likelihood advantage of the mistake over the right sound (0 = equally likely). From this number on it is a mistake.
+# From 0 to it we are not sure: the page asks for one more try, and nothing is counted.
+# Measured with 8 synthetic American voices, clean and with noise, 37 sentences: right sounds over the limit, wrong sounds over it.
+LIMITS = {
+    "th": 3.0,         # 0.7%, 55%
+    "dh": 1.0,         # 0.8%, 65%
+    "short-i": 1.0,    # 1.4%, 98%
+    "long-ee": 2.0,    # 2.1%, 100%
+    "bad-bed": 1.0,    # 0.7%, 15%
+    "bed-bad": 1.0,    # 2.2%, 57%
+    "r-start": 1.0,    # 0.0%, 100%
+    "h-start": 1.0,    # 0.0%, 60%
+    "extra-i": 1.0,    # 0.1%, 100%
+    "ed-ending": 1.0,  # 0.5%, 81%
+}
 
 HINTS = {
-    "th": "Put your tongue between your teeth and blow.",
-    "dh": "Tongue between your teeth, with voice.",
+    "th": "Put your tongue between your teeth, and blow.",
+    "dh": "Put your tongue between your teeth, and use your voice.",
     "short-i": "Short and relaxed, not the long 'ee' of 'sheep'.",
     "long-ee": "Long 'ee', with a smile: 'sheep', not 'ship'.",
     "bad-bed": "Open your mouth more: 'bad', not 'bed'.",
@@ -45,48 +60,56 @@ class Finding:
     expected: str
     heard: str
     margin: float
+    letters: tuple | None = None  # (start, end) in the word, None when they are not certain
+    told: str = ""  # what was heard, in one sentence
+    said: str = ""  # how the word was said, and how to say it, in plain letters: "timz" and "teemz". "" when they look the same
+    say: str = ""
 
     @property
     def hint(self):
         return HINTS[self.sound]
 
+    @property
+    def sure(self):
+        return self.margin >= LIMITS[self.sound]
+
 
 def _variants(word, segment):
-    """Yield ``(sound, new_segment)`` for each typical mistake that can happen in ``word``."""
+    """Yield ``(sound, index, new_phone, new_segment)`` for each typical mistake that can happen in ``word``."""
     reduced = word in phones.ALTERNATE_PRONUNCIATIONS["en"]
     last = len(segment) - 1
 
     def swap(index, phone):
-        return segment[:index] + ([phone] if phone else []) + segment[index + 1:]
+        return index, phone or "", segment[:index] + ([phone] if phone else []) + segment[index + 1:]
 
     for index, phone in enumerate(segment):
-        if phone == "θ":
+        if phone == "θ" and not letters.in_a_cluster(segment, index):
             for wrong in ("s", "t", "f"):
-                yield "th", swap(index, wrong)
+                yield "th", *swap(index, wrong)
         elif phone == "ð":
             for wrong in ("d", "z"):
-                yield "dh", swap(index, wrong)
+                yield "dh", *swap(index, wrong)
         elif phone == "ɪ" and not reduced:
-            yield "short-i", swap(index, "i")
-        elif phone == "i" and index != last and not reduced:
-            yield "long-ee", swap(index, "ɪ")
+            yield "short-i", *swap(index, "i")
+        elif phone == "i" and index != last and not reduced and not letters.weak_start(word, segment, index):
+            yield "long-ee", *swap(index, "ɪ")
         elif phone == "æ" and not reduced and segment[index + 1:index + 2] not in (["n"], ["m"], ["ŋ"]):
             # Before m/n Americans raise this vowel ("man" is close to "men"): cannot be judged.
-            yield "bad-bed", swap(index, "ɛ")
+            yield "bad-bed", *swap(index, "ɛ")
         elif phone == "ɛ" and not reduced:
-            yield "bed-bad", swap(index, "æ")
+            yield "bed-bad", *swap(index, "æ")
         elif index == 0 and phone == "ɹ":
-            yield "r-start", swap(0, "h")
+            yield "r-start", *swap(0, "h")
         elif index == 0 and phone == "h" and not reduced:
-            yield "h-start", swap(0, None)
-            yield "h-start", swap(0, "ɹ")
+            yield "h-start", *swap(0, None)
+            yield "h-start", *swap(0, "ɹ")
 
     if segment and segment[-1] in "ptkbdɡfvszmnl" and not reduced:
-        yield "extra-i", segment + ["i"]
-    if word.endswith("ed") and len(segment) > 2 and segment[-1] in "td":
-        yield "ed-ending", segment[:-1]
+        yield "extra-i", last, "i", segment + ["i"]
+    if letters.has_ending(word) and len(segment) > 2 and segment[-1] in "td":
+        yield "ed-ending", last, "", segment[:-1]
         if segment[-2] in ("ɪ", "ə"):
-            yield "ed-ending", segment[:-2]
+            yield "ed-ending", last, "", segment[:-2]
 
 
 class _Scorer:
@@ -132,11 +155,11 @@ def margins(waveform, sentence):
 
     expected = _flat(segments)
     candidates = [
-        (position, sound, variant)
+        (position, sound, index, change, variant)
         for position, word in enumerate(words)
-        for sound, variant in _variants(word.lower(), segments[position])
+        for sound, index, change, variant in _variants(word.lower(), segments[position])
     ]
-    sequences = [_flat(segments[:p] + [v] + segments[p + 1:]) for p, _, v in candidates]
+    sequences = [_flat(segments[:p] + [v] + segments[p + 1:]) for p, *_, v in candidates]
     # Two neighbours may merge into the same sequence ("worked today"): nothing to tell apart.
     base_sequence = phones.normalize_phones(expected)
     kept = [i for i, s in enumerate(sequences) if phones.normalize_phones(s) != base_sequence]
@@ -145,9 +168,15 @@ def margins(waveform, sentence):
     scores = score([expected] + [sequences[i] for i in kept])
     findings = []
     for value, i in zip(scores[1:], kept):
-        position, sound, variant = candidates[i]
+        position, sound, index, change, variant = candidates[i]
+        where = letters.place(words[position], sound, segments[position], index)
+        part = words[position][slice(*where)].lower() if where else ""
+        if sound == "extra-i":
+            both = respell.compare(words[position], len(segments[position]), len(segments[position]), change)
+        else:
+            both = respell.compare(words[position], len(segments[position]), index, change, len(segments[position]) - len(variant) if sound == "ed-ending" else 0)
         findings.append(Finding(words[position], position, sound, "".join(segments[position]),
-                                "".join(variant), float(value - scores[0])))
+                                "".join(variant), float(value - scores[0]), where, letters.tell(sound, part, change), *(both or ())))
     return sorted(findings, key=lambda f: -f.margin)
 
 
@@ -157,12 +186,17 @@ def problems(waveform, sentence):
     return result["reasons"]
 
 
-def listen(waveform, sentence, threshold=THRESHOLD):
-    """Mistakes heard in the recording: at most one per word and sound, strongest first."""
+def clear(waveform, word):
+    """Is this a good example of the word? For the voice of the teacher, before the student copies it."""
+    return not any(f.margin >= LIMITS[f.sound] for f in margins(waveform, word))
+
+
+def listen(waveform, sentence):
+    """What may be wrong in the recording: at most one per word and sound, strongest first. Only the ``sure`` ones are mistakes."""
     found, seen = [], set()
     for finding in margins(waveform, sentence):
         key = (finding.position, finding.sound)
-        if finding.margin > threshold and key not in seen:
+        if finding.margin > 0 and key not in seen:
             seen.add(key)
             found.append(finding)
     return found

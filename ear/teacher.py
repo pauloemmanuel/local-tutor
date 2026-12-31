@@ -5,14 +5,20 @@ import json
 import random
 import re
 
+import level as levels
 import memory
 import models
 import store
+import study
 
-MODEL = models.TEACHER
+MODEL = models.TEACHERS[0].repo  # the server may choose a lighter one when it loads
 _loaded = None
 
-TALK = """You are on a live voice call in American English with a student: a Brazilian software engineer who wants to work in international teams. Student's level: {level}. Focus: {goal}.
+# The one description of the student and the goal, for every prompt that needs it.
+STUDENT = "a Brazilian software engineer who wants to work in international teams"
+GOAL = "Senior engineer"
+
+TALK = """You are on a live voice call in American English with a student: {student}. Student's level: {level}. Focus: {goal}.
 {who}
 
 How you talk:
@@ -40,7 +46,7 @@ Student: Why do you need this today?
 You: Because the client is waiting for it, and I'm the one who has to call them. What could you give me by tonight?
 Student: The problem was in the
 You: Go on, I'm listening. The problem was in the what?
-{facts}"""
+{facts}""".replace("{student}", STUDENT)
 
 TEACHER = "You are the teacher: warm, curious, demanding, never fake. This is a free conversation about the student's work and life."
 
@@ -213,7 +219,7 @@ CORRECT_EXAMPLES = [
             {"wrote": "made a question to my boss", "correct": "asked my boss a question", "why": "In English you 'ask' a question.", "type": "wrong-word"}]}),
 ]
 
-LESSON = """Write a 5-minute English lesson for a Brazilian software engineer who wants to work in international teams.
+LESSON = f"""Write a 5-minute English lesson for {STUDENT}.
 American English. One idea only. If a rule is given, it is correct: explain exactly that rule.
 - "title": a few words in English
 - "idea": 1 to 3 sentences in English.
@@ -248,28 +254,83 @@ RULES = {
     "plural": "Some words have no plural in English: information, feedback, software, advice, equipment. Adjectives never take 's': 'different servers'. 'People' is already plural.",
     "spelling": "A final consonant doubles after one short stressed vowel: 'stop, stopped', 'plan, planning'. It does not double in 'open, opened'.",
 }
+# Two pairs that show each rule, only for the prompt: the student never gets them.
+SHOWN = {
+    "missing-subject": [("Está chovendo.", "It is raining."), ("Tem um erro nesta página.", "There is an error on this page.")],
+    "missing-word": [("Você trabalha aqui?", "Do you work here?"), ("Eu testei e funcionou.", "I tested it and it worked.")],
+    "wrong-word": [("Pretendo terminar hoje.", "I intend to finish today."), ("Posso fazer uma pergunta?", "Can I ask a question?")],
+    "portuguese-word": [("Preciso de um grampeador.", "I need the thing you use to join papers."), ("O corredor é estreito.", "The corridor is the opposite of wide.")],
+    "verb-tense": [("Moro aqui há dois anos.", "I have lived here for two years."), ("Terminei o relatório ontem.", "I finished the report yesterday.")],
+    "verb-form": [("Ela trabalha de casa.", "She works from home."), ("Ele não foi à reunião.", "He didn't go to the meeting.")],
+    "article": [("Sou engenheiro.", "I am an engineer."), ("Gosto de café.", "I like coffee.")],
+    "preposition": [("Depende do cliente.", "It depends on the client."), ("Precisamos discutir o plano.", "We need to discuss the plan.")],
+    "word-order": [("Como eu posso ajudar?", "How can I help?"), ("É uma consulta lenta.", "It is a slow query.")],
+    "plural": [("Preciso de mais informações.", "I need more information."), ("Temos dois servidores diferentes.", "We have two different servers.")],
+    "spelling": [("O servidor parou.", "The server stopped."), ("Estamos planejando a reunião.", "We are planning the meeting.")],
+}
 
 
-SITUATIONS = [
-    "a one-on-one meeting with your manager about your career goals", "onboarding a new teammate to your codebase",
-    "a client asks for a feature that is not in the contract", "small talk with a colleague before a meeting starts",
-    "asking another team for help with an urgent bug", "presenting a demo when something breaks",
-    "saying no to extra work because you are at full capacity", "planning a migration with the infrastructure team",
-    "your performance review with an international manager", "explaining technical debt to a product manager",
-    "a networking conversation at a tech conference", "asking for a deadline extension from a client",
-]
-
-DIALOGUE = """Write a realistic work dialogue to teach spoken American English to a Brazilian software engineer.
-"you" is the student (natural, correct, professional English). "other" is the colleague, manager or client.
-Match the level: A2 very short sentences, B1 everyday work language, B2 fluent with some idioms, C1 nuanced.
-- "title": up to 6 words, sentence case. "situation": one sentence that starts the scene
-- "dialogue": 8 lines, alternating, "other" first. Specific technical details, not generic politeness
-- "questions": 3 comprehension questions, 3 short options each, "answer" is the index (0, 1 or 2) of the only right one
-- "phrases": 5 useful expressions copied from the dialogue, with natural Brazilian Portuguese
-- "role": instructions for an actor who plays "other" in a new improvised conversation, starting with "You are"
+PLAN = f"""You are an English teacher. Write the study plan of one student: {STUDENT}. The goal: fluent at work as a {GOAL.lower()}.
+- "why": one or two short sentences to the student ("you") about why this plan is right now. Name the focus. Copy a score exactly as it is given, or write no number.
+- "lessons": one lesson for each skill in the list of the request. "skill": copied from the list, in the same order. "title": up to 6 words, starts with a verb.
+  "situation": one sentence of 8 to 25 words that starts with "You": who you talk to, what they want, and what makes it difficult.
+Each lesson is a conversation between two people at work, about a different subject each time, and it needs its skill:
+conversation: an opinion with reasons. listening: the other person explains details that you need. speaking: you explain or tell something step by step.
+vocabulary: a subject with precise words. grammar: a real situation where the student cannot avoid the weak structures, such as telling what happened or agreeing on a date. Never name a tense or a rule.
+Never repeat a lesson that is already done. No names. Correct, simple American English.
 Answer with JSON only."""
 
-DIALOGUE_EXAMPLE = [("Topic: asking for access to a system\nLevel: B1", {
+# Another job, so its situations are not copied into the plan.
+PLAN_EXAMPLE = [("""Level: A2
+Scores, from 0 to 5: listening 0.9, vocabulary 1.8, grammar 1.5, speaking 1.7, conversation 1.6
+Focus: listening. After it: grammar.
+Why this focus: In the level test, listening was your weakest skill: 0.9 of 5 (A1).
+Frequent mistakes: article
+Already done: Greet a new patient
+Skills of the lessons, in order: listening, listening, listening, grammar, grammar, grammar""", {
+    "why": "Listening is your weakest skill now, at 0.9 of 5, so we train it first. Then we work on grammar, because articles are your most frequent mistake.",
+    "lessons": [
+        {"skill": "listening", "title": "Take a message by phone", "situation": "You answer the phone, and a worried daughter gives you many details about her father's medicine."},
+        {"skill": "listening", "title": "Follow the doctor's instructions", "situation": "You start your shift, and a doctor in a hurry explains what each patient needs."},
+        {"skill": "listening", "title": "Learn the new machine", "situation": "You need to use a new machine, and a technician explains the steps only once."},
+        {"skill": "grammar", "title": "Describe a patient's room", "situation": "You tell a colleague what is in the room, because something important is missing."},
+        {"skill": "grammar", "title": "Order supplies for the week", "situation": "You ask the supplier for a list of things, and one of them is not available."},
+        {"skill": "grammar", "title": "Report a small accident", "situation": "You explain to your manager how a glass broke, and she asks for every detail."}]})]
+
+# What the focus of the study plan changes in a personal lesson: one more line for the writer, and the smallest number of
+# lines, questions and phrases that a good answer has. Grammar and a balanced plan stay as they are.
+MORE = {"speak": ("Write 10 lines in the dialogue, not 8. The lines of \"you\" have 10 to 16 words.", 10, 1, 3),
+        "words": ("Write 8 phrases, not 5.", 6, 1, 6),
+        "listen": ("Write 5 questions, not 3. Ask about details: a reason, a time, a number, a decision.", 6, 3, 3)}
+# For the actor of a personal lesson. Built here and not by the teacher, which gave the actor the goal of the student.
+ROLE = ('You are {other}. The student is {you}. The student read this about the scene: "{situation}" '
+        "Stay in your own role, react to what the student says, and ask one question at a time about the situation.")
+LONGER = " After each answer, ask a follow-up question about it. During the call, ask the student for a reason and for an example."
+
+# What the teacher asks for in a free call, by the focus of the study plan.
+FREE = {"talk": "Train longer answers: when the student gives an opinion or a fact, ask for the reason or for an example.",
+        "speak": "Train speaking for longer: ask the student to explain something step by step or to tell what happened.",
+        "words": 'Use one common work expression in each reply, like "wrapped up" here.\nStudent: I finished the report.\n'
+                 "You: Nice, so you wrapped it up early. What did you have to leave out?",
+        "listen": "Give your own opinion and its reason before the question, like this.\nStudent: My team wants to go back to the office.\n"
+                  "You: I'd keep two days at home, because hard problems need quiet. Do you see it the same way?",
+        "grammar": "Ask about the past, or about what the student would do, like this.\nStudent: I like to cook.\n"
+                   "You: Me too, it clears my head. What did you cook last weekend, and how did it turn out?"}
+
+DIALOGUE = """Write a realistic work dialogue to teach spoken American English to a Brazilian software engineer.
+"you" is the student (natural, correct, professional English). The request says who "you" and "other" are. They never change places:
+each one says only what this person would say. Who sells sends the invoice, and who buys pays. Who knows the project explains it to the new person.
+Match the level: A2 very short sentences, B1 everyday work language, B2 fluent with some idioms, C1 nuanced.
+- "title": up to 6 words, sentence case. "situation": one sentence that starts the scene, where "You" is the student
+- "dialogue": 8 lines, alternating, "other" first. Specific technical details, not generic politeness
+- "questions": 3 comprehension questions, 3 short options each, "answer" is the index (0, 1 or 2) of the only right one
+- "phrases": 5 useful expressions copied word for word from one line of the dialogue, with the same meaning in natural Brazilian Portuguese
+Answer with JSON only."""
+
+DIALOGUE_EXAMPLE = [("""Topic: asking for access to a system
+"you": an engineer who needs the production logs to fix a bug
+"other": the security engineer who protects the logs and decides who gets access
+Level: B1""", {
     "title": "Ask for access to a system", "situation": "You need access to the production logs, and the security team is careful.",
     "dialogue": [{"who": "other", "text": "Hi, I saw your request. Why do you need the production logs?"},
                  {"who": "you", "text": "We have a bug that only happens in production, so I can't reproduce it on my machine."},
@@ -286,8 +347,54 @@ DIALOGUE_EXAMPLE = [("Topic: asking for access to a system\nLevel: B1", {
                 {"en": "Two days should be enough.", "pt": "Dois dias devem ser suficientes."},
                 {"en": "I'll set it up this afternoon.", "pt": "Vou configurar isso hoje à tarde."},
                 {"en": "I appreciate it.", "pt": "Eu agradeço."},
-                {"en": "I'll let you know when I'm done.", "pt": "Te aviso quando terminar."}],
-    "role": "You are a careful security engineer. The student asks for access to a sensitive system. Ask why, for how long, and how the data will be protected."})]
+                {"en": "I'll let you know when I'm done.", "pt": "Te aviso quando terminar."}]})]
+
+PEOPLE = """A Brazilian engineer practices a situation in English. Say who the two people are, in one short line each, without names.
+"you" is the student, the person who does what the topic says. "other" is the person they talk to.
+Say what each one has, needs or decides, so nobody can mix them up.
+Answer with JSON only."""
+PEOPLE_EXAMPLES = [("A call with a client who is angry", {"you": "the engineer responsible for the client's project", "other": "an angry client who pays for the project"}),
+                   ("Rent an apartment", {"you": "a person who wants to rent an apartment", "other": "the owner, who shows the apartment and sets the price"})]
+
+AGREE = """Check an English lesson. The first two lines say who "you" and "other" are. Did they change places in the situation, in a line or in the role?
+Look at who is new and who explains, who sells and who pays, who asks and who decides. The role is for the actor who plays "other".
+"wrong": the first sentence that only the other person could say, copied, or "" when there is none. "agree": true when "wrong" is empty.
+A polite, short or strange line is not wrong. Answer with JSON only."""
+AGREE_EXAMPLES = [("""you: an engineer who needs the production logs
+other: the security engineer who decides who gets access
+situation: You need the production logs, and the security team is careful.
+other: Hi, why do you need the logs?
+you: We have a bug that only happens in production.
+other: Okay, I'll give you access for two days.
+role: You are the security engineer who decides who gets access. You want to know how the data will be protected.""", {"wrong": "", "agree": True}),
+                  ("""you: a customer whose order is late
+other: a support agent of the store
+situation: Your order did not arrive, and you call the store.
+other: Hi, how can I help you?
+you: Hello, my order is two weeks late.
+other: I'm sorry. What would you like to do?
+you: I will send you the refund today.
+role: You are a support agent of the store. You want the number of the order.""", {"wrong": "I will send you the refund today.", "agree": False})]
+
+SPEAKS = """You are a Brazilian translator. A student will learn this English sentence and its Portuguese translation by heart.
+"same": true when the Portuguese means the same. Another day, time, person, number or action is not the same.
+"natural": true when the Portuguese is correct and a Brazilian would really say it. A word by word translation is not natural.
+"better": when one of them is false, the sentence that a Brazilian would say, with the same meaning. If not, "".
+Answer with JSON only."""
+SPEAKS_EXAMPLES = [("English: I'll get back to you tomorrow.\nPortuguese: Te respondo amanhã.", {"same": True, "natural": True, "better": ""}),
+                   ("English: Can you send me the report?\nPortuguese: Posso te enviar o relatório?", {"same": False, "natural": True, "better": "Você pode me enviar o relatório?"}),
+                   ("English: It works like a charm.\nPortuguese: Funciona como um charme.", {"same": True, "natural": False, "better": "Funciona perfeitamente."}),
+                   ("English: Two days should be enough.\nPortuguese: Dois dias devem ser suficientes.", {"same": True, "natural": True, "better": ""}),
+                   ("English: He made himself clear.\nPortuguese: Ele fez isso claro.", {"same": False, "natural": False, "better": "Ele foi bem claro."})]
+
+SHOWS = """A grammar lesson for Brazilians teaches one rule. Is this sentence a good example of that rule? Yes only when the rule decides how the English sentence is written, so a student who does not know the rule would get it wrong. A correct sentence about something else is not a good example. Answer only yes or no."""
+_IT = "An English sentence needs a subject. When there is no person or thing, use 'it'."
+SHOWS_EXAMPLES = [(f"Rule: {_IT}\nPortuguese: Está chovendo.\nEnglish: It is raining.", "yes"), (f"Rule: {_IT}\nPortuguese: Correr faz bem.\nEnglish: Running is good for you.", "no"),
+                  ("Rule: Jobs need an article.\nPortuguese: Sou médico.\nEnglish: I am a doctor.", "yes"), ("Rule: Jobs need an article.\nPortuguese: Eu moro aqui.\nEnglish: I live here.", "no"),
+                  (f"Rule: {_IT}\nWith the mistake: Is late.\nCorrect: It is late.", "yes"), (f"Rule: {_IT}\nWith the mistake: She work here.\nCorrect: She works here.", "no")]
+
+PHRASES = """Read the dialogue. Copy 6 useful expressions from it, word for word, each from one line, with the same meaning in natural Brazilian Portuguese.
+Answer with JSON only: {"phrases": [{"en": "...", "pt": "..."}]}"""
 
 ANSWER = """Read the dialogue and answer the question. Answer with JSON only: {"answer": <index of the right option: 0, 1 or 2>}"""
 
@@ -323,13 +430,15 @@ CHECK_EXAMPLES = [
 ]
 
 
-def load():
-    global _loaded
+def load(model=None, cache_mb=models.TEACHERS[0].cache_mb):
+    global MODEL, _loaded
+    if model and model != MODEL:
+        MODEL, _loaded = model, None
     if _loaded is None:
         import mlx.core as mx
         from mlx_lm import load as mlx_load
 
-        mx.set_cache_limit(models.current.cache_mb * 1024 ** 2)  # give memory back between answers
+        mx.set_cache_limit(cache_mb * 1024 ** 2)  # give memory back between answers
 
         _loaded = mlx_load(MODEL)
     return _loaded
@@ -347,7 +456,8 @@ def _generate(messages, max_tokens, temperature):
     model, tokenizer = load()
     prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True, enable_thinking=False)
     sampler = make_sampler(temp=temperature, top_p=0.9 if temperature else 0.0)
-    text = "".join(r.text for r in stream_generate(model, tokenizer, prompt, max_tokens=max_tokens, sampler=sampler))
+    text = "".join(r.text for r in stream_generate(model, tokenizer, prompt, max_tokens=max_tokens, sampler=sampler,
+                                                 prefill_step_size=models.PREFILL_STEP))
     return re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
 
 
@@ -358,7 +468,10 @@ def _json(system, user, max_tokens, temperature=0.0, examples=()):
                      {"role": "assistant", "content": json.dumps(answer, ensure_ascii=False)}]
     text = _generate([*messages, {"role": "user", "content": user}], max_tokens, temperature)
     start, end = text.find("{"), text.rfind("}")
-    return json.loads(text[start:end + 1])
+    try:
+        return json.loads(text[start:end + 1])
+    except ValueError:
+        return json.loads(text[start:].rstrip("` \n") + "}")  # the 4B often forgets the last one
 
 
 def _facts(text):
@@ -387,7 +500,7 @@ def _partner(topic):
     return who.replace("{topic}", topic), line
 
 
-def talk(history, text, level, goal, topic="", role="", phrases=()):
+def talk(history, text, level, goal, topic="", role="", phrases=(), focus=""):
     said = [m["content"] for m in history if m["role"] == "assistant"]
     if needs_portuguese(text, said[-1] if said else ""):
         return _help(said[-1] if said else "", text, level)
@@ -399,6 +512,8 @@ def talk(history, text, level, goal, topic="", role="", phrases=()):
     who = SCENE.format(role=role) if role else TEACHER
     facts = _facts(f"{text} {topic}")
     system = TALK.format(level=level, goal=goal, who=who, facts=facts)
+    if focus in FREE and not role:
+        system += "\n" + FREE[focus]
     if phrases:
         system += "\nGive the student natural chances to say: " + "; ".join(phrases) + ". Do not say these phrases yourself."
     recent = [{**m, "content": START} if _START.match(m["content"]) else m for m in [*history[-memory.RECENT:], {"role": "user", "content": text}]]
@@ -616,6 +731,20 @@ def correct(text):
     return _correct(text)
 
 
+def _corrected(text, fits=lambda text: True):
+    """``text`` with the corrections in it. The corrector also changes good English, so a correction never costs the whole
+    text, and one that breaks a rule (``fits``) is not used."""
+    for m in correct(text):
+        found = re.search(r"\b" + r"\W+".join(map(re.escape, m["wrote"].split())) + r"(?!\w)", text, re.I)
+        if not found:
+            continue
+        right = m["correct"][:1].upper() + m["correct"][1:] if found[0][0].isupper() else m["correct"]
+        better = text[:found.start()] + right + text[found.end():]
+        if fits(better):
+            text = better
+    return text
+
+
 # Normal words at work, also when a dictionary prefers a longer one.
 JARGON = set("""deploy standup repo merge pr prs backend frontend prod infra spec ticket refactor rollback staging sprint commit push pull
 ship ping config env auth api db qa ci build pipeline bug log mock cache lint debug hotfix backlog sync async dev ops app admin""".split())
@@ -725,69 +854,383 @@ def _correct(text):
 
 
 def _pairs(data, key, first, second):
-    pairs = [(str(p[first]).strip(), str(p[second]).strip()) for p in data[key]]
+    """The complete pairs of a list. One without a part costs only itself."""
+    items = data.get(key)
+    pairs = [(str(p[first]).strip(), str(p[second]).strip()) for p in (items if isinstance(items, list) else []) if isinstance(p, dict) and p.get(first) and p.get(second)]
     return [p for p in dict.fromkeys(pairs) if all(p) and p[0].lower() != p[1].lower()]
 
 
-def write_grammar(kind):
-    """Rule, examples and checked exercises for one mistake type."""
+def _translation(en, pt):
+    """``(pt, problem)``: the Portuguese that the student may learn, better than the first one when that was wrong, or "" when
+    there is none. ``problem`` says what was wrong with the first."""
+    problem = ""
+    for _ in range(2):  # the better one is checked once more
+        if re.search(r"[()\[\]]", en + pt):
+            return "", problem or "it has a note in brackets"
+        try:
+            data = _json(SPEAKS, f"English: {en}\nPortuguese: {pt}", 80, examples=SPEAKS_EXAMPLES)
+            same, natural, better = data["same"] is True, data["natural"] is True, str(data.get("better") or "").strip()
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return "", problem or "the check gave no answer"
+        fact = _other_fact(en, pt)
+        if same and natural and not fact:
+            return pt, problem
+        problem = problem or (f"not the same in Portuguese: {fact}" if fact else "a Brazilian would not say it" if same else "the Portuguese means something else")
+        if not better or better == pt:
+            break
+        pt = better
+    return "", problem
+
+
+# Verbs that need "it" or "there" before them, and the questions where it comes after the helper verb.
+_HELPERS = r"(?:is|are|was|were|has|had|will|would|can|could|may|might|must|should|does|do|did)(?:n't)?"
+_NO_PERSON = re.compile(rf"\b(?:it|there)(?:'s|'ll|'d|'re| (?:\w+ly |also |always |never |often |still |just )?(?:{_HELPERS}|won't|can't|\w+s|\w+ed)\b)|\b(?!do )(?:{_HELPERS}|won't|can't) (?:it|there)\b", re.I)
+_INFINITIVE = re.compile(r"\W*(?!(?:quer|qualquer|lugar|mulher)\b)(?:\w*[aei]r|pôr)\b", re.I)
+
+
+def _shows(kind, first, second, fix=False):
+    """Does this pair really teach the rule of the lesson? About 0.2 seconds."""
+    if kind == "missing-subject":  # code knows this one: "Falar é bom" has a subject in both languages
+        return bool(_NO_PERSON.search(second.replace("’", "'"))) and (fix or not _INFINITIVE.match(first))
+    ask = f"Rule: {RULES[kind]}\n" + (f"With the mistake: {first}\nCorrect: {second}" if fix else f"Portuguese: {first}\nEnglish: {second}")
+    messages = [{"role": "system", "content": SHOWS}]
+    for question, answer in SHOWS_EXAMPLES:
+        messages += [{"role": "user", "content": question}, {"role": "assistant", "content": answer}]
+    return _generate([*messages, {"role": "user", "content": ask}], 3, 0.0).lower().startswith("yes")
+
+
+def _taught(kind, pt, en):
+    """``(pt, problem)`` for an example or a translation exercise, as in _translation, but it must also show the rule."""
+    good, problem = _translation(en, pt)
+    if good and not _shows(kind, good, en):
+        return "", "it does not show the rule"
+    return good, problem
+
+
+def write_grammar(kind, note=lambda text: None):
+    """Rule, examples and checked exercises for one mistake type. What is good stays from one attempt to the next, and only the
+    rest is asked again. There is always a lesson: with too little, it has the rule and what was good."""
     own = [f'- "{m["wrote"]}" -> "{m["correct"]}"' for m in store.mistakes() if m["type"] == kind][-4:]
-    request = f"Topic of the lesson: {kind}\nRule: {RULES[kind]}"
+    first = f"Topic of the lesson: {kind}\nRule: {RULES[kind]}\nThese sentences show the rule. Write others:\n" + "\n".join(f"- {pt} = {en}" for pt, en in SHOWN[kind])
     if own:
-        request += "\nMistakes this student made. Build the \"fix\" sentences around them:\n" + "\n".join(own)
-    for temperature in (0.2, 0.5, 0.7):
+        first += "\nMistakes this student made. Build the \"fix\" sentences around them:\n" + "\n".join(own)
+    title, examples, translate, fix = "", [], [], []
+    used = {en.lower() for _, en in SHOWN[kind]}
+
+    def pair(where, pt, en):
+        if en.lower() in used:
+            return
+        good, problem = ("", "a mistake in the English") if correct(en) else _taught(kind, pt, en)
+        if problem:
+            note(f'{f"changed to {good!r}" if good else "dropped"}, {problem}: "{pt}" = "{en}"')
+        if good:
+            used.add(en.lower())
+            where.append((good, en))
+
+    for attempt, temperature in enumerate((0.2, 0.5, 0.7), 1):
+        request = first
+        if attempt > 1:
+            request += f"\nMissing now: {max(0, 2 - len(examples))} for \"examples\" and {max(0, 3 - len(fix + translate))} for \"translate\". Already used: " + "; ".join(sorted(used))
         try:
             data = _json(LESSON, request, 1400, temperature, LESSON_EXAMPLE)
-            examples = _pairs(data, "examples", "pt", "en")
-            # The corrector is the more reliable half of the teacher: it checks the exercises.
-            fix = [(a, b) for a, b in _pairs(data, "fix", "wrong", "right")
-                   if correct(a) and not correct(b) and not is_portuguese(a)]
-            translate = [(a, b) for a, b in _pairs(data, "translate", "pt", "en") if not correct(b)]
-            if data["title"] and len(examples) > 1 and fix and translate and len(fix + translate) > 3:
-                return {"title": str(data["title"]), "idea": RULES[kind],
-                        "examples": [{"pt": pt, "en": en} for pt, en in examples],
-                        "exercises": [{"question": f"Fix: {a}", "answer": b} for a, b in fix]
-                        + [{"question": f"Translate: {a}", "answer": b} for a, b in translate]}
-        except (ValueError, KeyError, TypeError):
-            continue
-    raise RuntimeError("The teacher could not write this lesson. Try again.")
+            title = title or str(data.get("title") or "").strip()
+            for pt, en in _pairs(data, "examples", "pt", "en"):
+                pair(examples, pt, en)
+            for a, b in _pairs(data, "fix", "wrong", "right"):
+                if is_portuguese(a):  # a good pair in the wrong place
+                    pair(translate, a, b)
+                # The corrector is the more reliable half of the teacher: it checks the exercises.
+                elif b.lower() not in used and correct(a) and not correct(b) and _shows(kind, a, b, fix=True):
+                    used.add(b.lower())
+                    fix.append((a, b))
+                else:
+                    note(f'fix dropped: "{a}" = "{b}"')
+            for pt, en in _pairs(data, "translate", "pt", "en"):
+                pair(translate, pt, en)
+        except (ValueError, TypeError, AttributeError) as error:
+            note(f"grammar, attempt {attempt}: a bad answer, {error!r}")
+        note(f"grammar, attempt {attempt}: {len(examples)} examples, {len(fix)} to fix, {len(translate)} to translate")
+        if len(examples) > 1 and len(fix + translate) > 2:
+            break
+    exercises = [{"question": f"Fix: {a}", "answer": b} for a, b in fix[:3]] + [{"question": f"Translate: {pt}", "answer": en} for pt, en in translate[:3]]
+    return {"title": title or kind.replace("-", " ").capitalize(), "idea": RULES[kind], "examples": [{"pt": pt, "en": en} for pt, en in examples[:4]], "exercises": exercises}
 
 
-def _dialogue(topic, level):
-    for temperature in (0.5, 0.7, 0.9):
+_DAYS = {"monday": "segunda", "tuesday": "terça", "wednesday": "quarta", "thursday": "quinta", "friday": "sexta", "saturday": "sábado", "sunday": "domingo"}
+_MONTHS = {"January": "janeiro", "February": "fevereiro", "March": "março", "April": "abril", "May": "maio", "June": "junho", "July": "julho",
+           "August": "agosto", "September": "setembro", "October": "outubro", "November": "novembro", "December": "dezembro"}
+# Without one: "um" and "uma" are also articles.
+_NUMBERS = {word: value for value, group in {
+    2: "two dois duas", 3: "three três", 4: "four quatro", 5: "five cinco", 6: "six seis", 7: "seven sete", 8: "eight oito", 9: "nine nove",
+    10: "ten dez", 11: "eleven onze", 12: "twelve doze", 15: "fifteen quinze", 20: "twenty vinte", 30: "thirty trinta", 40: "forty quarenta",
+    50: "fifty cinquenta", 60: "sixty sessenta", 70: "seventy setenta", 80: "eighty oitenta", 90: "ninety noventa",
+    100: "hundred cem cento", 1000: "thousand mil"}.items() for word in group.split()}
+
+
+def _numbers(text):
+    text = re.sub(r"(?<=\d)[.,](?=\d{3}\b)", "", text.lower())
+    found, last = set(), 0
+    for word in re.findall(r"\d+|[^\W\d_]+", text):
+        value = int(word) if word.isdigit() else _NUMBERS.get(word, 0)
+        if last in range(20, 100, 10) and 0 < value < 10:  # twenty-five, vinte e cinco
+            found.discard(last)
+            value += last
+        if value > 1:
+            found.add(value)
+        last = value or (last if word == "e" else 0)
+    return found
+
+
+def _other_fact(en, pt):
+    """A day, a month or a number that is not the same in the two languages, or ""."""
+    low = pt.lower()
+    days = {d for d in _DAYS if re.search(rf"\b{d}s?\b", en.lower())}
+    for day, word in _DAYS.items():
+        # "segunda" alone is also "second": it counts against the translation only as "segunda-feira".
+        if day in days and not re.search(rf"\b{word}", low) or day not in days and re.search(rf"\b{word}{'' if day[0] == 's' else '[- ]feira'}", low):
+            return day.capitalize()
+    for month, word in _MONTHS.items():
+        # "May I" and "march" are not months.
+        said = re.search(rf"\b{month}\b" if month != "May" else r"\b(?i:in|by|until|since|last|next|this|of) May\b|\bMay \d", en)
+        if bool(said) != bool(re.search(rf"\b{word}\b", low)):
+            return month
+    one, two = _numbers(en), _numbers(pt)
+    if re.search(r"\bp\.?m\b", en.lower()):
+        one, two = {n % 12 for n in one}, {n % 12 for n in two}  # 2 PM is 14h
+    return ", ".join(map(str, sorted(one ^ two)))
+
+
+def _phrase(en, pt, lines):
+    """``(pt, problem)`` as in _translation, for a phrase that must also be in the dialogue."""
+    words = " ".join(_same(en))
+    if not words or not any(f" {words} " in f" {' '.join(_same(d['text']))} " for d in lines):
+        return "", "it is not in the dialogue"
+    return _translation(en, pt)
+
+
+def _people(topic):
+    """Who the student is and who the other person is, decided before anything is written."""
+    try:
+        data = _json(PEOPLE, topic, 100, examples=PEOPLE_EXAMPLES)
+        you, other = (" ".join(str(data[k]).split()).rstrip(".") for k in ("you", "other"))
+        if you and other:
+            return you, other
+    except (ValueError, KeyError, TypeError):
+        pass
+    return "the student, a software engineer", "the person that the student talks to in this situation"
+
+
+def _places_problem(lesson, you, other):
+    """The sentence where the student and the other person changed places, or "". Only a clear swap counts: a sentence of the
+    lesson, in a lesson that is right with the two people the other way round. A doubt or a bad answer never costs a lesson."""
+    lines = [f"situation: {lesson['situation']}", *(f"{d['who']}: {d['text']}" for d in lesson["dialogue"])]
+
+    def wrong(you, other, *more):
+        text = "\n".join([f"you: {you}", f"other: {other}", *lines, *more])
         try:
-            data = _json(DIALOGUE, f"Topic: {topic}\nLevel: {level}", 1100, temperature, DIALOGUE_EXAMPLE)
-            lines = [{"who": "you" if d["who"] == "you" else "other", "text": str(d["text"]).strip()} for d in data["dialogue"]]
-            lines = [d for d in lines if d["text"]][:8]
-            mine = [d for d in lines if d["who"] == "you"]
-            if len(lines) < 6 or len(mine) < 3 or any(correct(d["text"]) for d in mine):
+            data = _json(AGREE, text, 80, examples=AGREE_EXAMPLES)
+            found = str(data.get("wrong") or "").strip()
+        except (ValueError, TypeError, AttributeError):
+            return ""
+        return found if data.get("agree") is False and len(found) > 8 and found.lower() in text.lower() else ""
+    found = wrong(you, other, f"role: {lesson['role']}")
+    return "" if found and wrong(other, you) else found
+
+
+def review(lesson):
+    """Problems in a lesson that is already written. It only tells: the lesson stays as it is."""
+    found = [f'phrase "{p["en"]}" = "{p["pt"]}": {problem}' for p in lesson["phrases"] if (problem := _phrase(p["en"], p["pt"], lesson["dialogue"])[1])]
+    kind, grammar = lesson.get("kind"), lesson.get("grammar") or {}
+    if kind in RULES:
+        shown = [(e["pt"], e["en"]) for e in grammar.get("examples", [])]
+        for e in grammar.get("exercises", []):
+            what, _, text = e["question"].partition(": ")
+            if what == "Translate":
+                shown.append((text, e["answer"]))
+            elif not _shows(kind, text, e["answer"], fix=True):
+                found.append(f'exercise "{text}" = "{e["answer"]}": it does not show the rule')
+        found += [f'grammar "{pt}" = "{en}": {problem}' for pt, en in shown if (problem := _taught(kind, pt, en)[1])]
+    if swapped := _places_problem(lesson, *lesson.get("people") or _people(lesson["topic"])):
+        found.append(f"the two people changed places: {swapped}")
+    return found
+
+
+def _checked(data, people, least, focus, note):
+    """The parts of a dialogue that are good to learn from. ValueError when too little is left."""
+    you, other = people
+    lines = [{"who": "you" if d["who"] == "you" else "other", "text": str(d["text"]).strip()} for d in data["dialogue"]]
+    lines = [d for d in lines if d["text"]][:max(8, least[0])]
+    mine = [d for d in lines if d["who"] == "you"]
+    if len(lines) < least[0] or len(mine) < 3:
+        raise ValueError(f"only {len(lines)} lines")
+    for d in mine:
+        if (better := _corrected(d["text"])) != d["text"]:
+            note(f'line corrected: "{d["text"]}" -> "{better}"')
+            d["text"] = better
+    if not all(str(data[k]).strip() for k in ("title", "situation")):
+        raise ValueError("a part is empty")
+    situation = str(data["situation"]).strip()
+    lesson = {"title": str(data["title"])[:60], "situation": situation, "people": [you, other],
+              "role": ROLE.format(you=you, other=other, situation=situation), "dialogue": lines}
+    script = "\n".join(d["text"] for d in lines)
+    phrases, most = [], 8 if focus == "words" else 5
+
+    def keep(data):
+        for en, pt in _pairs(data, "phrases", "en", "pt")[:most]:
+            en, pt = (re.sub(r"\s*(?:\.\.\.|…)$", "", t) for t in (en, pt))  # the start of a line
+            if len(phrases) == most or any(_same(p["en"]) == _same(en) for p in phrases):
                 continue
-            script = "\n".join(d["text"] for d in lines)
-            questions = []
-            for q in data["questions"][:3]:
-                options = [str(o).strip() for o in q["options"]]
-                if len(set(options)) != 3 or not isinstance(q["answer"], int) or not 0 <= q["answer"] < 3:
-                    continue
-                # Ask again without showing the answer: keep the question only when both agree.
-                again = _json(ANSWER, json.dumps({"dialogue": script, "question": q["question"], "options": options}), 20)
-                if again.get("answer") == q["answer"]:
-                    questions.append({"question": str(q["question"]), "options": options, "answer": q["answer"]})
-            phrases = [{"en": en, "pt": pt} for en, pt in _pairs(data, "phrases", "en", "pt")][:5]
-            if questions and len(phrases) >= 3 and data["title"] and data["situation"] and data["role"]:
-                return {"title": str(data["title"])[:60], "situation": str(data["situation"]), "role": str(data["role"]),
-                        "dialogue": lines, "questions": questions, "phrases": phrases}
+            good, problem = _phrase(en, pt, lines)
+            if problem:
+                note(f'phrase {f"changed to {good!r}" if good else "dropped"}, {problem}: "{en}" = "{pt}"')
+            if good:
+                phrases.append({"en": en, "pt": good})
+    keep(data)
+    if not phrases:  # the 4B sometimes forgets this part: ask only for it
+        note("asking for the phrases again")
+        try:
+            keep(_json(PHRASES, script, 500))
         except (ValueError, KeyError, TypeError, AttributeError):
+            pass
+    if len(phrases) < least[2]:
+        raise ValueError(f"only {len(phrases)} good phrases")
+    if swapped := _places_problem(lesson, you, other):
+        raise ValueError(f"the two people changed places: {swapped}")
+    questions = []
+    for q in data["questions"][:5 if focus == "listen" else 3]:
+        options = [str(o).strip() for o in q["options"]]
+        if len(set(options)) != 3 or not isinstance(q["answer"], int) or not 0 <= q["answer"] < 3:
+            note(f"question dropped, bad options: {q['question']}")
             continue
-    raise RuntimeError("The teacher could not write this lesson. Try again.")
+        # Ask again without showing the answer: keep the question only when both agree.
+        again = _json(ANSWER, json.dumps({"dialogue": script, "question": q["question"], "options": options}), 20)
+        if again.get("answer") == q["answer"]:
+            questions.append({"question": str(q["question"]), "options": options, "answer": q["answer"]})
+        else:
+            note(f"question dropped, two different answers: {q['question']}")
+    if len(questions) < least[1]:
+        raise ValueError(f"only {len(questions)} good questions")
+    if focus == "talk":
+        lesson["role"] += LONGER
+    return {**lesson, "questions": questions, "phrases": phrases}
 
 
-def write_course_lesson(level, topic="", after=""):
-    """A complete personal lesson: new situation, and grammar from the student's own mistakes."""
-    kind = store.frequent_mistake() or "preposition"
-    used = {lesson["topic"] for lesson in store.personal_lessons()}
-    topic = topic or next((t for t in SITUATIONS if t not in used), SITUATIONS[len(used) % len(SITUATIONS)])
-    lesson = {**_dialogue(topic, level), "grammar": write_grammar(kind)}
-    return store.save_personal({**lesson, "level": level, "minutes": 15, "topic": topic, "kind": kind, "after": after})
+def _dialogue(topic, level, focus="", note=lambda text: None, people=None):
+    """``note`` hears what was dropped and why, and each new attempt."""
+    more, *least = MORE.get(focus, ("", 6, 1, 3))
+    people = people or _people(topic)
+    request = f'Topic: {topic}\n"you": {people[0]}\n"other": {people[1]}\nLevel: {level}' + (f"\n{more}" if more else "")
+    for attempt, temperature in enumerate((0.5, 0.7, 0.9), 1):
+        if attempt == 3:
+            least = 6, 1, 3  # a normal lesson is better than no lesson, but a wrong one is not
+        try:
+            lesson = _checked(_json(DIALOGUE, request, 1500 if more else 1100, temperature, DIALOGUE_EXAMPLE), people, least, focus, note)
+            note(f"attempt {attempt}: good")
+            return lesson
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            note(f"attempt {attempt}: not used, {error}")
+    raise RuntimeError("The teacher could not write this lesson. Try again, or start with a lesson that is ready.")
+
+
+def write_course_lesson(level, topic, focus="", more=None, old=None):
+    """A complete personal lesson for this situation, with grammar from the student's own mistakes. ``more`` is saved with it.
+    With ``old``, a lesson that failed the checks, the new one takes its place when it is ready."""
+    if old:
+        level, topic, focus = old["level"], old["topic"], old.get("focus", "")
+        kind = old["kind"] if old.get("kind") in RULES else "preposition"
+    else:
+        kind = store.frequent_mistake() or "preposition"
+    lesson = {**_dialogue(topic, level, focus, people=old and old.get("people")), "grammar": write_grammar(kind)}
+    lesson = {**(old or {}), **lesson, "level": level, "minutes": 15, "topic": topic, "kind": kind, "focus": focus, "checked": True, **(more or {})}
+    if old:
+        return store.replace_personal(lesson)
+    return store.save_personal(lesson)
+
+
+def _alike(one, two):
+    """The same subject in other words."""
+    one, two = memory.words(one), memory.words(two)
+    return bool(one and two) and len(one & two) / len(one | two) >= 0.6
+
+
+def _why_problem(why, facts):
+    """Numbers and levels in the reason must be the real ones, each beside its own skill."""
+    scores = {study.NAMES[s]: f"{v:.1f}" for s, v in facts["scores"].items()}
+    if facts["focus"] and study.NAMES[facts["focus"]] not in why.lower():
+        return "the reason does not name the focus"
+    if not 5 < len(why.split()) < 60 or len(_sentences(why)) > 3:
+        return "the reason is too short or too long"
+    known = {facts["level"], *levels.LEVELS[levels.LEVELS.index(facts["level"]):][1:2], *(levels.name(v) for v in facts["scores"].values())}
+    if wrong := set(re.findall(r"\b[ABC][12]\b", why)) - known:
+        return f"a level that is not real: {min(wrong)}"
+    for part in re.split(r"[,;]\s|(?<=[.!?])\s|\b(?:and|but|while)\b", re.sub(r"\b[36] (?:\w+ )?lessons", "", why)):
+        named = {n for n in scores if n in part.lower()}
+        for number in re.findall(r"(?<![\w.])\d+(?:\.\d+)?", re.sub(r"\b(?:of|out of|from 0 to) 5\b|/5\b", "", part)):
+            if number not in {scores[n] for n in named or scores}:
+                return f"a number that is not real: {number}"
+    return ""
+
+
+_GRAMMAR_WORDS = re.compile(r"\b(?:grammar|tenses?|prepositions?|verbs?|conditional|(?:past|present|future) (?:simple|perfect|continuous|progressive)|"
+                            r"(?:simple|perfect|continuous) (?:past|present|future))\b", re.I)
+
+
+def _step_problem(step, before):
+    """Why this line of the plan cannot be used, or "". ``before``: titles and situations that the student already has."""
+    title, situation = step["title"], step["situation"]
+    if not situation.startswith("You ") or not 5 < len(situation.split()) < 36 or not 0 < len(title.split()) < 9:
+        return "not a title and a situation"
+    if is_portuguese(f"{title}. {situation}"):
+        return "not in English"
+    if _GRAMMAR_WORDS.search(f"{title}. {situation}"):
+        return "it names the grammar"
+    return "a repeated lesson" if any(_same(t) == _same(title) or _alike(s, situation) for t, s in before) else ""
+
+
+def write_plan(facts, note=lambda text: None):
+    """The reason for the plan and its next 6 lessons. ``facts`` come from study.current: what is measured is never decided here.
+    What is good stays from one attempt to the next, and only the rest is asked again."""
+    after = f" After it: {study.NAMES[facts['second']]}." if facts["second"] else ""
+    names = {name: s for s, name in study.NAMES.items()}
+    before = [*facts["seen"], *((l["title"], l["situation"]) for l in PLAN_EXAMPLE[0][1]["lessons"])]
+    clean = lambda text: " ".join(str(text).replace("|", "/").split())
+    why, steps = "", [None] * len(facts["trains"])
+    for attempt, temperature in enumerate((0.4, 0.6, 0.8, 0.6, 0.8), 1):
+        missing = [i for i, step in enumerate(steps) if not step]
+        done = [*facts["done"], *(s["title"] for s in steps if s)]
+        request = "\n".join([
+            f"Level: {facts['level']}", "Scores, from 0 to 5: " + ", ".join(f"{study.NAMES[s]} {v:.1f}" for s, v in facts["scores"].items()),
+            f"Focus: {study.NAMES[facts['focus']]}.{after}" if facts["focus"] else "Focus: balanced, all the skills.",
+            f"Why this focus: {facts['changed'] or facts['why']}", f"Frequent mistakes: {', '.join(facts['often']) or 'none yet'}",
+            f"Already done: {'; '.join(done) or 'nothing yet'}",
+            f"Skills of the lessons, in order: {', '.join(study.NAMES[facts['trains'][i]] for i in missing)}"])
+        try:
+            data = _json(PLAN, request, 700, temperature, PLAN_EXAMPLE)
+            if not why:
+                true = lambda text: not _why_problem(text, facts)
+                reason = _corrected(clean(data["why"]), true)
+                problem = "not in English" if is_portuguese(reason) else _why_problem(reason, facts)
+                why = "" if problem else reason
+                if problem:
+                    note(f"attempt {attempt}: reason not used, {problem}: {reason}")
+            for line in data["lessons"]:
+                skill = names.get(clean(line["skill"]).lower())
+                place = next((i for i in missing if not steps[i] and facts["trains"][i] == skill), None)
+                if place is None:
+                    continue  # not asked for
+                step = {"skill": skill, "title": _corrected(clean(line["title"])), "situation": _corrected(clean(line["situation"]), lambda text: text.startswith("You "))}
+                if problem := _step_problem(step, before):
+                    note(f"attempt {attempt}: line not used, {problem}: {step['title']}. {step['situation']}")
+                else:
+                    steps[place] = step
+                    before.append((step["title"], step["situation"]))
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            note(f"attempt {attempt}: a bad answer, {error!r}")
+        if all(steps) and (why or attempt > 2):
+            note(f"attempt {attempt}: good")
+            return {"why": why or facts["why"], "steps": steps}  # the measured reason is always true
+        note(f"attempt {attempt}: {sum(map(bool, steps))} of {len(steps)} lessons are good")
+    raise RuntimeError("The teacher could not write the plan.")
 
 
 def assess(messages):

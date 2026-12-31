@@ -47,6 +47,15 @@ Scores from 0 to 100. "-" means the step was skipped.
 | Date | Lesson | Title | Listening | Vocabulary | Grammar | Speaking | Conversation | Total |
 |---|---|---|---|---|---|---|---|---|
 """
+PLAN_HEADER = """# My study plan
+
+Written by the teacher ({by}) after: {made}. A new plan takes its place after 3 lessons or a new level test.
+
+{why}
+
+| Date | Skill | Lesson | Situation |
+|---|---|---|---|
+"""
 _ROW = re.compile(r"^\|\s*\d{4}-\d{2}-\d{2}\s*\|")
 _LESSON = re.compile(r"^(\d{4}-\d{2}-\d{2})-([a-z0-9-]+)\.md$")
 
@@ -191,12 +200,35 @@ def save_personal(lesson):
     return lesson["id"]
 
 
-def set_picture(id, picture):
-    """Add the picture to the file of a personal lesson."""
-    lesson = next(l for l in personal_lessons() if l["id"] == id)
-    path = ROOT / "course" / f"{id}.json"
+def replace_personal(lesson):
+    """The new text of a personal lesson. The old one stays until the new one is complete."""
+    path = ROOT / "course" / f"{lesson['id']}.json"
     draft = path.with_suffix(".tmp")
-    draft.write_text(json.dumps({**lesson, "picture": picture}, ensure_ascii=False, indent=1), encoding="utf-8")
+    draft.write_text(json.dumps(lesson, ensure_ascii=False, indent=1), encoding="utf-8")
+    draft.replace(path)
+    return lesson["id"]
+
+
+def set_personal(id, **more):
+    """Add something to the file of a personal lesson, such as its picture."""
+    replace_personal({**next(l for l in personal_lessons() if l["id"] == id), **more})
+
+
+def study_plan():
+    """The plan written by the teacher, or None. The rules about it are in study.py."""
+    path = ROOT / "study-plan.md"
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    head = re.search(r"^Written by the teacher \((.*?)\) after: (test (\d+), lesson \d+)\..*\n+(.+)$", text, re.M)
+    rows = _rows("study-plan.md", ["date", "skill", "title", "situation"])
+    return {"by": head[1], "made": head[2], "test": int(head[3]), "why": head[4].strip(), "steps": rows} if head and rows else None
+
+
+def save_study_plan(made, by, why, steps):
+    ROOT.mkdir(parents=True, exist_ok=True)
+    path = ROOT / "study-plan.md"
+    draft = path.with_suffix(".tmp")
+    rows = "".join(f"| {date.today()} | {_cell(s['skill'])} | {_cell(s['title'])} | {_cell(s['situation'])} |\n" for s in steps)
+    draft.write_text(PLAN_HEADER.format(by=by, made=made, why=" ".join(why.split())) + rows, encoding="utf-8")
     draft.replace(path)
 
 
@@ -225,6 +257,6 @@ def frequent_mistake():
 
 
 def fingerprint():
-    files = [ROOT / "mistakes.md", ROOT / "pronunciation.md", ROOT / "notes.md", ROOT / "level.md", ROOT / "completed.md",
+    files = [ROOT / "mistakes.md", ROOT / "pronunciation.md", ROOT / "notes.md", ROOT / "level.md", ROOT / "completed.md", ROOT / "study-plan.md",
              *(ROOT / "course").glob("*.json"), *(ROOT / "lessons").glob("*.md")]
     return tuple((str(f), f.stat().st_mtime_ns) for f in sorted(files) if f.exists())

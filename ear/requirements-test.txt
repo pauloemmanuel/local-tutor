@@ -1,0 +1,8 @@
+# Only what the quick tests need: they never load a model. start.sh does not use this file.
+fastapi==0.170.8
+python-multipart==0.0.37
+psutil==7.2.2
+httpx==0.29.0
+numpy==2.5.5
+huggingface_hub==1.16.1
+soundfile

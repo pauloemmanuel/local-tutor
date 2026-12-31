@@ -46,6 +46,9 @@ export function useConversation({ messages, setMessages, context, onProblem }) {
   const micOpen = useRef(false);
   micOpen.current = mic.isOpen;
 
+  const calling = mic.isOpen || phase !== 'idle';
+  useEffect(() => (calling ? api.doing('call') : undefined), [calling]);
+
   const setPhase = (next) => {
     if (now.current === 'speaking') quiet.current = Date.now();
     now.current = next;
@@ -288,7 +291,7 @@ export function useConversation({ messages, setMessages, context, onProblem }) {
       if (now.current === 'idle') setPhase('listening');
       // Everything the call needs, ready before the first answer.
       await api.wake(['transcriber', 'teacher', 'voice']);
-      await api.voice(LISTEN_FIRST, { inside: true });
+      api.voice(LISTEN_FIRST, { inside: true, ahead: true }).catch(() => {});
     } catch (e) {
       onProblem({ message: `${e.message} You can also type.` });
     }

@@ -1,7 +1,7 @@
-"""The course: twelve written lessons for a senior engineer moving to international teams.
+"""Twelve starter lessons for a senior engineer moving to international teams, written by hand.
 
-Written by hand, because a small local model makes mistakes in rules and in Portuguese. The model writes the
-personal lessons that come between and after these (teacher.write_course_lesson), in the same format.
+The real course is the plan and the lessons that the teacher writes (teacher.write_plan and write_course_lesson), in the
+same format. One of these is offered only while no written lesson is ready. The questions of the level test are here too.
 In dialogues, "you" is the student.
 """
 
@@ -193,6 +193,13 @@ LESSONS = [
             [("Seria possível receber em dólar?", "Would it be possible to be paid in dollars?"), ("Eu queria saber se posso começar em maio.", "I was wondering if I could start in May.")],
             "You are a friendly but firm recruiter with a budget limit. You offered eighty thousand. Negotiate salary, bonus and remote work with the student, and do not give in easily."),
 ]
+# What each lesson trains best, the strongest first: the study plan puts the open ones in order (study.rank).
+TRAINS = {
+    "intro": ("speak", "talk"), "standup": ("grammar", "words", "speak"), "clarify": ("listen", "talk", "grammar"),
+    "delay": ("talk", "grammar"), "review": ("words", "talk"), "mentor": ("listen", "speak", "grammar"),
+    "design": ("talk", "grammar"), "disagree": ("talk", "words"), "incident": ("listen", "words"), "postmortem": ("speak", "grammar"),
+    "interview": ("speak", "grammar"), "negotiate": ("talk", "listen", "words"),
+}
 BY_ID = {lesson["id"]: lesson for lesson in LESSONS}
 
 # Question bank of the level test, five or more per level and skill. A question keeps its position: tests in progress use it. "say" is played, never shown.

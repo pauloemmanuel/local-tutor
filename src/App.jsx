@@ -101,7 +101,7 @@ export default function App() {
 
   useEffect(() => {
     refresh();
-    const events = new EventSource('/api/events');
+    const events = api.events();
     events.onmessage = refresh;
     return () => events.close();
   }, [refresh]);

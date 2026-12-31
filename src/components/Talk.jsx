@@ -4,6 +4,7 @@ import { useConversation } from '../hooks/useConversation';
 import { TOPICS, sceneOf, splitTopic } from '../topics';
 import { Scene, Teacher } from './art';
 import { CallBar, Messages, Stage } from './Conversation';
+import TeacherLine from './TeacherLine';
 import { Button, Notice, Select } from './ui';
 
 const load = (key, fallback) => {
@@ -16,7 +17,7 @@ const load = (key, fallback) => {
 const save = (key, value) => localStorage.setItem(`local-tutor:${key}`, JSON.stringify(value));
 const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-function Situations({ goal, onGoal, suggested, onBegin, onBack }) {
+function Situations({ active, goal, onGoal, suggested, onBegin, onBack }) {
   const { title, detail } = splitTopic(suggested);
   return (
     <div className="mx-auto w-full max-w-5xl space-y-5 p-4 sm:space-y-8 sm:p-6 lg:p-8">
@@ -40,6 +41,7 @@ function Situations({ goal, onGoal, suggested, onBegin, onBack }) {
         </div>
         <Scene id={sceneOf(goal, suggested)} className="hidden h-auto w-full sm:block" />
       </section>
+      <TeacherLine active={active} />
       <section>
         <h3 className="mb-4 text-xl font-bold text-ink">Other situations</h3>
         <ul className="grid gap-3 md:grid-cols-2">
@@ -107,7 +109,7 @@ export default function Talk({ active = true }) {
   if (choosing) {
     return (
       <div className="flex-1">
-        <Situations goal={goal} onGoal={setGoal} suggested={suggested} onBegin={begin} onBack={messages.length ? () => setChoosing(false) : null} />
+        <Situations active={active} goal={goal} onGoal={setGoal} suggested={suggested} onBegin={begin} onBack={messages.length ? () => setChoosing(false) : null} />
       </div>
     );
   }
@@ -146,6 +148,7 @@ export default function Talk({ active = true }) {
                 </Notice>
               </div>
             )}
+            {talk.phase === 'idle' && !talk.isOpen && <TeacherLine active={active} className="mb-3" />}
             <CallBar talk={talk} />
           </div>
         </div>

@@ -15,7 +15,7 @@ if [ ear/requirements.txt -nt ear/.venv/.installed ]; then
   uv pip install -q --python ear/.venv/bin/python -r ear/requirements.txt || stop "the Python packages did not install. See the error above."
   touch ear/.venv/.installed
 fi
-# Downloads what is missing (the first time: about 7 GB, or 4 GB with the small models), then works offline.
+# Downloads what is missing (the first time: about 12, 6 or 4 GB, by the size in ear/models.py), then works offline.
 ear/.venv/bin/python ear/download.py || stop "the models are not ready. See the error above. If a download stopped, start again and it continues."
 # npm writes this hidden file at the end, so an interrupted install does not have it.
 if [ ! -f node_modules/.package-lock.json ] || [ package-lock.json -nt node_modules/.package-lock.json ]; then
@@ -25,4 +25,5 @@ if [ ! -f dist/index.html ] || [ -n "$(find src index.html tailwind.config.js pa
   npm run build --silent || stop "the page did not build. See the error above."
 fi
 (until curl -s -o /dev/null "http://127.0.0.1:$PORT/api/state"; do kill -0 $$ 2>/dev/null || exit; sleep 0.5; done; open "http://localhost:$PORT") &
-exec ear/.venv/bin/python -m uvicorn server:app --app-dir ear --host 127.0.0.1 --port "$PORT" --log-level warning
+# MallocLargeCache=0: macOS gives freed memory back at once, instead of keeping it for this process.
+exec env MallocLargeCache=0 ear/.venv/bin/python -m uvicorn server:app --app-dir ear --host 127.0.0.1 --port "$PORT" --log-level warning --timeout-graceful-shutdown 5

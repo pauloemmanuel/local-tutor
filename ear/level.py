@@ -103,9 +103,10 @@ def _mix(*parts):
     return sum(v * w for v, w in known) / sum(w for _, w in known)
 
 
-def place(answers, questions, writing=None, speaking=None, pace=None, sounds=None):
+def place(answers, questions, writing=None, speaking=None, pace=None, sounds=None, judge=""):
     """The level from a full test. ``answers`` maps question number to chosen option. ``writing`` and ``speaking`` are the
-    teacher's CEFR estimates (0-5), ``pace`` is words per minute, ``sounds`` the pronunciation mistakes per sentence read."""
+    teacher's CEFR estimates (0-5), ``pace`` is words per minute, ``sounds`` the pronunciation mistakes per sentence read,
+    ``judge`` the teacher that read the texts: a small one can be more generous."""
     quiz = {skill: _quiz(answers, questions, skill) for skill in ("listen", "words", "grammar")}
     base = sum(quiz.values()) / 3
     if speaking is not None and pace is not None and pace < 70:
@@ -120,7 +121,7 @@ def place(answers, questions, writing=None, speaking=None, pace=None, sounds=Non
     skills["speak"] = _mix((clear, 1), (skills["talk"], 1))
     skills = {s: max(0.0, min(4.9, v)) for s, v in skills.items()}
     done = [n for n, v in (("writing", writing), ("speaking", speaking), ("pronunciation", clear)) if v is not None]
-    store.add_level(name(average(skills)), skills, "test", "Level test: " + ", ".join(["questions", *done]))
+    store.add_level(name(average(skills)), skills, "test", "Level test: " + ", ".join(["questions", *done]) + (f". Judged by the {judge} teacher" if judge else ""))
     return current()
 
 

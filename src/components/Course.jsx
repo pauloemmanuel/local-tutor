@@ -1,0 +1,113 @@
+import { useCallback, useEffect, useState } from 'react';
+import { ArrowRight, Check, FileText } from 'lucide-react';
+import { api } from '../services/api';
+import { Button, Input, Working } from './ui';
+import ExtraLesson from './Lessons';
+import LessonPlayer from './LessonPlayer';
+import LevelTest from './LevelTest';
+import LessonPicture from './picture';
+
+const LEVELS = { A2: 'Basic', B1: 'Independent', B2: 'Confident', C1: 'Advanced' };
+
+export default function Course({ state, openLesson, retake, onError, active }) {
+  const [open, setOpen] = useState(null);
+  const [topic, setTopic] = useState('');
+  const [asked, setAsked] = useState(false);
+  const [testing, setTesting] = useState(!state?.level);
+
+  useEffect(() => { if (openLesson) setOpen({ extra: openLesson }); }, [openLesson]);
+  useEffect(() => { if (!active) api.silence(); }, [active]);
+  useEffect(() => { if (retake) { setOpen(null); setTesting(true); } }, [retake]);
+  const close = useCallback(() => setOpen(null), []);
+
+  if (!state) return <div className="p-8"><Working>Opening your course…</Working></div>;
+  if (open?.extra) {
+    const changed = state.lessons.find((l) => l.name === open.extra)?.changed;
+    return <ExtraLesson name={open.extra} changed={changed} onClose={close} onError={onError} />;
+  }
+  if (testing || !state.level) return <LevelTest again={Boolean(state.level)} onClose={() => setTesting(false)} onError={onError} />;
+  if (open?.id) return <LessonPlayer key={open.id} id={open.id} active={active} onClose={close} onError={onError} />;
+
+  const current = state.stops.find((s) => s.status === 'current');
+  const done = state.stops.filter((s) => s.status === 'done').length;
+  const create = async (e) => {
+    e.preventDefault();
+    onError('');
+    setAsked(true);
+    try {
+      await api.createLesson(topic);
+      setTopic('');
+    } catch (error) {
+      onError(error.message);
+    }
+    setAsked(false);
+  };
+
+  return (
+    <div className="mx-auto w-full max-w-6xl p-4 pb-16 md:p-8">
+      {current && (
+        <section className="grid overflow-hidden rounded-2xl bg-panel md:grid-cols-2">
+          <LessonPicture whole lesson={current} className="h-52 w-full object-cover md:h-full lg:min-h-[320px]" />
+          <div className="flex flex-col justify-center gap-3 p-6 lg:gap-4 lg:p-10">
+            <p className="font-bold text-soft">Your next lesson, level {current.level}</p>
+            <h2 className="text-3xl font-extrabold leading-tight lg:text-4xl">{current.title}</h2>
+            <p className="text-lg text-soft">{current.situation}</p>
+            <div><Button size="lg" onClick={() => setOpen({ id: current.id })}>Start the lesson<ArrowRight className="h-5 w-5" /></Button></div>
+          </div>
+        </section>
+      )}
+      <section className="mt-12">
+        <h2 className="text-2xl font-extrabold">All lessons</h2>
+        <p className="mb-6 mt-1 text-soft">{done} of {state.stops.length} completed. The teacher writes new ones for you as you advance.</p>
+        {Object.entries(LEVELS).map(([level, label]) => {
+          const list = state.stops.filter((s) => s.level === level);
+          return list.length > 0 && (
+            <div key={level} className="mb-10">
+              <h3 className="mb-3 flex items-baseline gap-2 text-xl font-extrabold">{level}<span className="text-base font-medium text-soft">{label}{level === state.level.level && ', your level now'}</span></h3>
+              <ul className="grid gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-4">
+                {list.map((s) => (
+                  <li key={s.id}>
+                    <button type="button" onClick={() => setOpen({ id: s.id })} className={`group flex h-full w-full overflow-hidden rounded-xl bg-panel text-left sm:flex-col ${s.status === 'current' ? 'ring-[3px] ring-accent' : ''}`}>
+                      <LessonPicture whole lesson={s} className="min-h-24 w-36 shrink-0 self-stretch sm:aspect-video sm:min-h-0 sm:w-full" />
+                      <span className="flex min-w-0 flex-1 flex-col gap-1 p-4">
+                        <span className="text-lg font-bold leading-snug decoration-2 underline-offset-4 group-hover:underline">{s.title}</span>
+                        <span className="mt-auto flex items-center gap-1.5 text-soft">
+                          {s.status === 'done' ? <><Check aria-hidden className="h-4 w-4 text-good" strokeWidth={3} />Done, {s.score} of 100</> : <>{s.status === 'current' && <strong className="text-ink">Next:</strong>}{s.minutes} min{s.personal && ', written for you'}</>}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          );
+        })}
+        {state.writing && <div className="mt-6"><Working>The teacher is writing a new lesson for you. It takes about 30 seconds.</Working></div>}
+      </section>
+      <section className="mt-12 grid items-start gap-6 md:grid-cols-2">
+        <form onSubmit={create} className="panel">
+          <h2 className="text-xl font-extrabold">Create a lesson</h2>
+          <p className="mb-4 mt-1 text-soft">Tell me a situation, and I will write a full lesson about it.</p>
+          <div className="flex gap-3">
+            <Input aria-label="Situation" value={topic} maxLength={120} placeholder="A call with a client who is angry" onChange={(e) => setTopic(e.target.value)} />
+            <Button type="submit" disabled={asked || state.writing || topic.trim().length < 3}>Create</Button>
+          </div>
+        </form>
+        {state.lessons.length > 0 && (
+          <div className="panel">
+            <h2 className="mb-3 text-xl font-extrabold">Short lessons from your mistakes</h2>
+            <ul className="-mx-3">
+              {state.lessons.map((l) => (
+                <li key={l.name}>
+                  <button type="button" onClick={() => setOpen({ extra: l.name })} className="flex min-h-[44px] w-full items-center gap-3 rounded-lg px-3 text-left font-bold hover:bg-ink/10">
+                    <FileText aria-hidden className="h-5 w-5 shrink-0 text-soft" /><span className="block first-letter:uppercase">{l.title.replace(/^Lesson:\s*/, '')}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

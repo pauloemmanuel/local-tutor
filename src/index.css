@@ -1,63 +1,135 @@
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap');
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
+/* Each color is light-dark(light, dark). `.sign` areas (header and footer bars) are always dark. */
 :root {
-  color-scheme: dark;
+  color-scheme: light dark;
+
+  --c-page: light-dark(#edf1f5, #0b1422);
+  --c-panel: light-dark(#ffffff, #16243a);
+  --c-sunken: light-dark(#dfe6ee, #0f1b2d);
+  --c-line: light-dark(#b9c4d1, #3a4e68);
+  --c-ink: light-dark(#10203a, #edf2f8);
+  --c-soft: light-dark(#46566d, #aebccd);
+  --c-accent: light-dark(#10203a, #edf2f8);
+  --c-onaccent: light-dark(#ffffff, #0b1422);
+
+  --c-good: light-dark(#1f7019, #7bd66b);
+  --c-good-soft: light-dark(#dff1dc, #1d3f1b);
+  --c-warn: light-dark(#8a5700, #f2c14e);
+  --c-warn-soft: light-dark(#fbedc8, #43330b);
+  --c-bad: light-dark(#b42318, #ff8a7a);
+  --c-bad-soft: light-dark(#fbe1dd, #4f1f1b);
+
+  --c-listen: light-dark(#0b62c4, #6db1ff);
+  --c-listen-soft: light-dark(#dceafb, #16335a);
+  --c-words: light-dark(#a94008, #ff9a57);
+  --c-words-soft: light-dark(#fce6d8, #47270f);
+  --c-grammar: light-dark(#7038b8, #c09bff);
+  --c-grammar-soft: light-dark(#ede3f8, #35245a);
+  --c-speak: light-dark(#007368, #3fcfb9);
+  --c-speak-soft: light-dark(#d5efea, #0c3d3a);
+  --c-talk: light-dark(#be1e68, #ff86b0);
+  --c-talk-soft: light-dark(#fbe0eb, #4a1b32);
+
+  /* Not light-dark(): inside .sign the scheme is always dark, but this fill follows the page theme. */
+  --c-sign: #10203a;
 }
 
-html,
-body,
-#root {
-  height: 100%;
+@media (prefers-color-scheme: dark) {
+  :root {
+    --c-sign: #1b2e4a;
+  }
 }
 
-body {
-  margin: 0;
-  background-color: #09090b;
-  font-family: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-page font-sans text-base text-ink antialiased;
+    scrollbar-color: var(--c-line) transparent;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--c-ink);
+    outline-offset: 2px;
+  }
 }
 
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+/* Components, not utilities, so a className on the element can always change them. */
+@layer components {
+  .sign {
+    color-scheme: dark;
+    @apply bg-sign text-ink;
+  }
+
+  .btn {
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-5 py-2 text-base font-bold leading-tight transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-lg {
+    @apply min-h-14 px-7 text-lg;
+  }
+
+  .panel {
+    @apply rounded-2xl bg-panel p-5 md:p-7;
+  }
+
+  .field {
+    @apply block min-h-12 w-full rounded-lg border-2 border-soft bg-panel px-3.5 py-2 text-base text-ink placeholder:text-soft disabled:opacity-60;
+  }
+
+  .prose-chat {
+    @apply leading-relaxed text-ink;
+  }
+
+  .prose-chat h1 {
+    @apply mb-4 text-2xl font-extrabold leading-tight;
+  }
+
+  .prose-chat h2 {
+    @apply mb-3 mt-6 text-xl font-extrabold leading-tight first:mt-0;
+  }
+
+  .prose-chat h3 {
+    @apply mb-2 mt-5 text-lg font-bold leading-snug first:mt-0;
+  }
+
+  .prose-chat p {
+    @apply mb-3 last:mb-0;
+  }
+
+  .prose-chat ul {
+    @apply mb-3 list-disc space-y-2 pl-5;
+  }
+
+  .prose-chat ol {
+    @apply mb-3 list-decimal space-y-2 pl-6;
+  }
+
+  .prose-chat strong {
+    @apply font-bold;
+  }
 }
 
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background: #3f3f46;
-  border-radius: 999px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: #52525b;
-}
-
-.prose-chat h3 {
-  @apply mb-3 mt-0 text-base font-semibold text-amber-200;
-}
-
-.prose-chat p {
-  @apply mb-3 leading-relaxed text-zinc-100 last:mb-0;
-}
-
-.prose-chat ul {
-  @apply mb-3 list-disc space-y-2 pl-5 text-zinc-100;
-}
-
-.prose-chat strong {
-  @apply font-semibold text-zinc-50;
-}
-
-.correction-block {
-  @apply mb-4 border-l-4 border-amber-500 bg-amber-950/30 p-4 rounded-r-md;
-}
-
-.correction-block h3 {
-  @apply mb-3 text-amber-200;
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

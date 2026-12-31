@@ -286,8 +286,7 @@ Scores, from 0 to 5: listening 0.9, vocabulary 1.8, grammar 1.5, speaking 1.7, c
 Focus: listening. After it: grammar.
 Why this focus: In the level test, listening was your weakest skill: 0.9 of 5 (A1).
 Frequent mistakes: article
-Already done: Greet a new patient
-Skills of the lessons, in order: listening, listening, listening, grammar, grammar, grammar""", {
+Already done: Greet a new patient""", {
     "why": "Listening is your weakest skill now, at 0.9 of 5, so we train it first. Then we work on grammar, because articles are your most frequent mistake.",
     "lessons": [
         {"skill": "listening", "title": "Take a message by phone", "situation": "You answer the phone, and a worried daughter gives you many details about her father's medicine."},
@@ -461,7 +460,8 @@ def _generate(messages, max_tokens, temperature):
     return re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
 
 
-def _json(system, user, max_tokens, temperature=0.0, examples=()):
+def _json(system, user, max_tokens, temperature=0.0, examples=(), rescue=None):
+    """The answer as JSON. ``rescue`` reads what is good in the text of a broken answer."""
     messages = [{"role": "system", "content": system}]
     for question, answer in examples:
         messages += [{"role": "user", "content": question},
@@ -471,7 +471,12 @@ def _json(system, user, max_tokens, temperature=0.0, examples=()):
     try:
         return json.loads(text[start:end + 1])
     except ValueError:
-        return json.loads(text[start:].rstrip("` \n") + "}")  # the 4B often forgets the last one
+        try:
+            return json.loads(text[start:].rstrip("` \n") + "}")  # the 4B often forgets the last one
+        except ValueError:
+            if not rescue:
+                raise
+            return rescue(text)
 
 
 def _facts(text):
@@ -725,10 +730,10 @@ def interruption(mistakes, seen, seconds):
     return random.choice(STOP_LONG) if seconds > LONG_TURN else ""
 
 
-def correct(text):
-    if is_portuguese(text):
-        return []
-    return _correct(text)
+def correct(text, reasons=True):
+    """The mistakes in ``text``. Without ``reasons`` the "why" is empty: see check."""
+    found = [] if is_portuguese(text) else _correct(text)
+    return found if reasons else [{**m, "why": ""} for m in found]
 
 
 def _corrected(text, fits=lambda text: True):
@@ -1187,9 +1192,36 @@ def _step_problem(step, before):
     return "a repeated lesson" if any(_same(t) == _same(title) or _alike(s, situation) for t, s in before) else ""
 
 
+def _cut_plan(text):
+    """The reason and every complete lesson of an answer that was cut or is broken."""
+    why = re.search(r'"why"\s*:\s*("(?:[^"\\]|\\.)*")', text)
+    lessons, at, read = [], text.find("{", max(0, text.find('"lessons"'))), json.JSONDecoder(strict=False)
+    while at >= 0:
+        try:
+            line, end = read.raw_decode(text, at)
+        except ValueError:
+            end = at + 1
+        else:
+            lessons.append(line)
+        at = text.find("{", end)
+    if not why and not lessons:
+        raise ValueError("nothing complete in the answer")
+    return {"why": read.decode(why[1]) if why else "", "lessons": lessons}
+
+
+def _plan_request(facts, skills):
+    """The last lines of the request. The example has as many lessons as the request, or the teacher always writes six."""
+    count = f"Write {len(skills)} lesson{'s' * (len(skills) != 1)}, no more." if skills else 'Write only "why". "lessons" is an empty list.'
+    return f"{facts}\n{count}\nSkills of the lessons, in order: {', '.join(skills)}"
+
+
+ENOUGH = 3  # lessons in a plan: a new one comes after three
+
+
 def write_plan(facts, note=lambda text: None):
-    """The reason for the plan and its next 6 lessons. ``facts`` come from study.current: what is measured is never decided here.
-    What is good stays from one attempt to the next, and only the rest is asked again."""
+    """The reason for the plan and its next 6 lessons, at least 3. ``facts`` come from study.current: what is measured is never
+    decided here. What is good stays from one attempt to the next, and only the rest is asked again."""
+    asked, answer = PLAN_EXAMPLE[0]
     after = f" After it: {study.NAMES[facts['second']]}." if facts["second"] else ""
     names = {name: s for s, name in study.NAMES.items()}
     before = [*facts["seen"], *((l["title"], l["situation"]) for l in PLAN_EXAMPLE[0][1]["lessons"])]
@@ -1198,22 +1230,25 @@ def write_plan(facts, note=lambda text: None):
     for attempt, temperature in enumerate((0.4, 0.6, 0.8, 0.6, 0.8), 1):
         missing = [i for i, step in enumerate(steps) if not step]
         done = [*facts["done"], *(s["title"] for s in steps if s)]
-        request = "\n".join([
+        request = _plan_request("\n".join([
             f"Level: {facts['level']}", "Scores, from 0 to 5: " + ", ".join(f"{study.NAMES[s]} {v:.1f}" for s, v in facts["scores"].items()),
             f"Focus: {study.NAMES[facts['focus']]}.{after}" if facts["focus"] else "Focus: balanced, all the skills.",
             f"Why this focus: {facts['changed'] or facts['why']}", f"Frequent mistakes: {', '.join(facts['often']) or 'none yet'}",
-            f"Already done: {'; '.join(done) or 'nothing yet'}",
-            f"Skills of the lessons, in order: {', '.join(study.NAMES[facts['trains'][i]] for i in missing)}"])
+            f"Already done: {'; '.join(done) or 'nothing yet'}"]), [study.NAMES[facts["trains"][i]] for i in missing])
+        shown = answer["lessons"][:len(missing)]
+        example = [(_plan_request(asked, [l["skill"] for l in shown]), {**answer, "lessons": shown})]
         try:
-            data = _json(PLAN, request, 700, temperature, PLAN_EXAMPLE)
+            data = _json(PLAN, request, 160 + 90 * len(missing), temperature, example, _cut_plan)
             if not why:
                 true = lambda text: not _why_problem(text, facts)
-                reason = _corrected(clean(data["why"]), true)
+                reason = _corrected(clean(data.get("why") or ""), true)
                 problem = "not in English" if is_portuguese(reason) else _why_problem(reason, facts)
                 why = "" if problem else reason
                 if problem:
                     note(f"attempt {attempt}: reason not used, {problem}: {reason}")
-            for line in data["lessons"]:
+            for line in data.get("lessons") or []:
+                if not isinstance(line, dict) or not all(line.get(k) for k in ("skill", "title", "situation")):
+                    continue  # it costs only itself
                 skill = names.get(clean(line["skill"]).lower())
                 place = next((i for i in missing if not steps[i] and facts["trains"][i] == skill), None)
                 if place is None:
@@ -1230,6 +1265,9 @@ def write_plan(facts, note=lambda text: None):
             note(f"attempt {attempt}: good")
             return {"why": why or facts["why"], "steps": steps}  # the measured reason is always true
         note(f"attempt {attempt}: {sum(map(bool, steps))} of {len(steps)} lessons are good")
+    if sum(map(bool, steps)) >= min(ENOUGH, len(steps)):
+        note("a shorter plan is good too")
+        return {"why": why or facts["why"], "steps": [s for s in steps if s]}
     raise RuntimeError("The teacher could not write the plan.")
 
 
@@ -1256,16 +1294,63 @@ def _same(text):
     return re.sub(r"[^a-z0-9 ]+", "", text).split()
 
 
-def check(question, expected, answer):
-    """Is this answer to an exercise right? Other correct wordings are accepted."""
-    if _same(answer) == _same(expected):
-        return {"right": True, "note": ""}
+def marked(expected, answer):
+    """Where the answer is not like ours: ``wrong`` words of it, and ``gaps``, the words of it with one missing before them."""
+    shown = answer.split()
+    given, place = [], []
+    for i, word in enumerate(shown):
+        for part in _same(word):
+            given.append(part)
+            place.append(i)
+    place.append(len(shown))
+    wrong, gaps = set(), set()
+    for what, i, j, _, _ in difflib.SequenceMatcher(None, given, _same(expected), autojunk=False).get_opcodes():
+        if what == "insert":
+            gaps.add(place[i])
+        elif what != "equal":
+            wrong.update(place[i:j])
+    return {"wrong": sorted(wrong), "gaps": sorted(gaps - wrong)}
+
+
+def _surely_wrong(question, expected, answer):
+    """Without the teacher, only what is certain: Portuguese, nothing of our answer, or the mistake of a "Fix" still there."""
+    given, ours = _same(answer), _same(expected)
+    if is_portuguese(answer) or not given or len(set(ours)) > 2 and not set(given) & set(ours):
+        return True
+    kind, _, source = question.partition(": ")
+    if kind != "Fix":
+        return False
+    old = _same(source)
+    around = lambda words: set(zip(["", *words], words, [*words[1:], ""]))  # each word between its neighbours
+    return given == old or bool(around(given) & {t for t in around(old) - around(ours) if t[1] not in ours})
+
+
+def _hint(note, expected):
+    """The reason, but not the full answer: the student writes it."""
+    ours, text = " ".join(_same(expected)), " ".join(_same(note))
+    return "" if len(ours.split()) > 2 and f" {ours} " in f" {text} " else str(note)[:200]
+
+
+def quick_check(question, expected, answer, why=""):
+    """``check`` without the teacher. ``doubt``: only the teacher can say if it is good."""
+    right = _same(answer) == _same(expected)
+    wrong = not right and _surely_wrong(question, expected, answer)
+    return {"right": right, "doubt": not right and not wrong, "note": _hint(why, expected) if wrong else "", **(marked(expected, answer) if wrong else {"wrong": [], "gaps": []})}
+
+
+def check(question, expected, answer, why="", reasons=True):
+    """Is this answer to an exercise right? Other correct wordings are accepted. ``why``: the reason that we already have.
+    Without ``reasons`` the teacher only says right or wrong: the lightest one judges well, but its reasons are often false."""
+    quick = quick_check(question, expected, answer, why)
+    if quick["right"]:
+        return quick
+    wrong = lambda note: {"right": False, "doubt": False, "note": reasons and _hint(note, expected) or _hint(why, expected), **marked(expected, answer)}
     mistakes = correct(answer)
     if mistakes:
-        return {"right": False, "note": f'{mistakes[0]["correct"]}: {mistakes[0]["why"]}'}
+        return wrong(mistakes[0]["why"])
     try:
         data = _json(CHECK, json.dumps({"exercise": question, "model": expected, "student": answer}, ensure_ascii=False), 100,
                      examples=CHECK_EXAMPLES)
-        return {"right": data["right"] is True, "note": str(data.get("note", ""))[:200]}
+        return {"right": True, "doubt": False, "note": "", "wrong": [], "gaps": []} if data["right"] is True else wrong(str(data.get("note") or ""))
     except (ValueError, KeyError, TypeError):
-        return {"right": False, "note": ""}
+        return quick

@@ -20,7 +20,7 @@ import torch
 
 import letters
 import respell
-from openpronounce import assess, phones
+from openpronounce import alignment, assess, phones
 
 # Log-likelihood advantage of the mistake over the right sound (0 = equally likely). From this number on it is a mistake.
 # From 0 to it we are not sure: the page asks for one more try, and nothing is counted.
@@ -140,8 +140,8 @@ def _flat(segments):
     return [phone for segment in segments for phone in segment]
 
 
-def margins(waveform, sentence):
-    """Every possible mistake in ``sentence`` with its margin, strongest first."""
+def hear(waveform, sentence):
+    """``(words, sounds of each word, scorer)``: what ``margins`` and ``times`` need. The model runs only here."""
     words, segments = phones.get_expected_phones(sentence)
     segments = [list(s) for s in segments]
     score = _Scorer(waveform)
@@ -152,7 +152,41 @@ def margins(waveform, sentence):
         if len(forms) > 1:
             options = [_flat(segments[:position] + [f] + segments[position + 1:]) for f in forms]
             segments[position] = list(forms[int(np.argmax(score(options)))])
+    return words, segments, score
 
+
+# To play one word of the recording. When it is not certain where the word is, there is no time for it.
+# AFTER is long, because the model hears only the start of a last vowel: with 0.18, "three" and "you" lost up to 0.17 s.
+SURE, SHORTEST, LONGEST, BEFORE, AFTER = 0.3, 0.06, 1.8, 0.10, 0.28
+
+
+def times(heard, seconds):
+    """``[start, end]`` in seconds for each word, or None when it is not reliable."""
+    words, segments, score = heard
+    frames = score.frames.numpy()
+    labels = [[score.index[p] for p in phones.normalize_phones(s)] for s in segments]
+    flat, found, at = [i for word in labels for i in word], [], 0
+    if not flat or not alignment.fits(len(frames), flat):
+        return [None] * len(words)
+    spans, one = alignment.forced_align(frames, flat)[0], seconds / len(frames)
+    for word in labels:
+        mine, before, after = spans[at:at + len(word)], spans[at - 1:at], spans[at + len(word):at + len(word) + 1]
+        # One wrong sound is normal here: most of the others must be clear.
+        clear_ones = sum(end > start and np.exp(frames[start:end, label].max()) >= SURE for (start, end), label in zip(mine, word))
+        at += len(word)
+        if not word or 2 * clear_ones <= len(word) or not SHORTEST <= (mine[-1][1] - mine[0][0]) * one <= LONGEST:
+            found.append(None)
+            continue
+        start, end = mine[0][0] * one, mine[-1][1] * one
+        first = max(0, start - BEFORE, (before[0][1] * one + start) / 2 if before else 0)
+        last = min(seconds, end + AFTER, (after[0][0] * one + end) / 2 if after else seconds)
+        found.append([round(first, 2), round(last, 2)])
+    return found
+
+
+def margins(waveform, sentence, heard=None):
+    """Every possible mistake in ``sentence`` with its margin, strongest first."""
+    words, segments, score = heard or hear(waveform, sentence)
     expected = _flat(segments)
     candidates = [
         (position, sound, index, change, variant)
@@ -193,8 +227,12 @@ def clear(waveform, word):
 
 def listen(waveform, sentence):
     """What may be wrong in the recording: at most one per word and sound, strongest first. Only the ``sure`` ones are mistakes."""
+    return strongest(margins(waveform, sentence))
+
+
+def strongest(findings):
     found, seen = [], set()
-    for finding in margins(waveform, sentence):
+    for finding in findings:
         key = (finding.position, finding.sound)
         if finding.margin > 0 and key not in seen:
             seen.add(key)

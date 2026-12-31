@@ -23,6 +23,7 @@ If `graphify-out/graph.json` is missing, run `graphify .` once.
 - `ear/level.py` + `ear/course.py` — the level (steady, by evidence), the handwritten lessons and the level test bank
 - `ear/memory.py` — graph memory: what fits in the teacher's short context
 - `ear/ear.py` — pronunciation: expected sound against the typical Brazilian mistake
+- `ear/last_practice.py` + `ear/check_practice.py` — the last practice kept on this Mac, off by default, and its report
 - `ear/store.py` — the Markdown files in `~/english`
 - `ear/monitor.py` + `src/components/MonitorBar.jsx` — performance bar
 - `src/hooks/useOpenMic.js` + `useConversation.js` — the live call: when the student starts, pauses, finishes, interrupts
@@ -35,5 +36,5 @@ If `graphify-out/graph.json` is missing, run `graphify .` once.
 - The level is never chosen by the user and never jumps: only the full test sets it, or weeks of evidence. Do not make this faster.
 - Navigation is a plain menu and lessons are cards. The user rejected the road/transit look.
 - Dark mode: text on a skill color is `text-onaccent`, never white.
-- Protect the SSD: no recordings on disk, load models on demand, never load one that does not fit in free memory. Bigger voices were tried: Qwen3-TTS 1.7B pushed 5 GB to swap.
+- Protect the SSD: no recordings on disk, except the last practice, and only when the student turns it on (`ear/last_practice.py`); load models on demand, never load one that does not fit in free memory. Bigger voices were tried: Qwen3-TTS 1.7B pushed 5 GB to swap.
 - To show the user a lesson, write `~/english/lessons/YYYY-MM-DD-topic.md` with `## Exercises` and `## Answers` as numbered lists: the open page shows it at once.

@@ -72,7 +72,7 @@ export default function Course({ state, openLesson, retake, onError, active }) {
     const changed = state.lessons.find((l) => l.name === open.extra)?.changed;
     return <ExtraLesson name={open.extra} changed={changed} onClose={close} onError={onError} />;
   }
-  if (testing || !state.level) return <LevelTest again={Boolean(state.level)} onClose={() => setTesting(false)} active={active} onError={onError} />;
+  if (testing || !state.level) return <LevelTest again={Boolean(state.level)} tests={state.tests} onClose={() => setTesting(false)} active={active} onError={onError} />;
   if (open?.id) return <LessonPlayer key={open.id} id={open.id} active={active} onClose={close} onError={onError} />;
 
   const current = state.stops.find((s) => s.status === 'current');

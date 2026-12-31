@@ -14,7 +14,7 @@ export const micProblem = (error) => {
 };
 
 /**
- * Records the microphone. `onDone` gets the recording when it stops. Nothing is saved to disk.
+ * Records the microphone. `onDone` gets the recording when it stops. It is only in the memory of the page.
  * It stops by itself after `limit` seconds; `seconds` is the time so far.
  */
 export const useAudioRecorder = (onDone, onError) => {

@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 
 import course
 import download
+import last_practice
 import level
 import models
 import monitor
@@ -287,6 +288,16 @@ async def _wake_writer():
         await _wake("teacher")
 
 
+def _better_writer():
+    """Would a better teacher than the lightest one write now? Only a calculation: nothing loads for it."""
+    ready = status["teacher"] == "ready"
+    if ready and active.repo != models.LITTLE.repo:
+        return True
+    best = _writer()
+    # When its whole call fits too, the teacher moves up first (_look_up).
+    return bool(best) and best.repo != models.LITTLE.repo and not (ready and _call_room(best) >= 0)
+
+
 async def _give_back():
     """A teacher that is too big for a call leaves when there is nothing more to write."""
     async with _waking:
@@ -486,13 +497,18 @@ def _transcribe(waveform, portuguese=False):
 
 
 def _judge(waveform, sentence):
+    """What the page shows, and in "margins" every sound, for the last practice."""
     import ear
 
     reasons = ear.problems(waveform, sentence)
-    found = [] if reasons else ear.listen(waveform, sentence)
+    heard = None if reasons else ear.hear(waveform, sentence)
+    every = ear.margins(waveform, sentence, heard) if heard else []
+    found = ear.strongest(every)
     tell = lambda sure: [{"word": f.word, "position": f.position, "sound": f.sound, "expected": f.expected, "heard": f.heard,
                           "hint": f.hint, "letters": f.letters, "told": f.told, "said": f.said, "say": f.say} for f in found if f.sure == sure]
-    return {"reasons": reasons, "findings": tell(True), "unsure": tell(False)}  # only the findings count, everywhere
+    return {"reasons": reasons, "findings": tell(True), "unsure": tell(False),  # only the findings count, everywhere
+            "times": ear.times(heard, len(waveform) / 16000) if heard else [],
+            "margins": [{"word": f.word, "position": f.position, "sound": f.sound, "expected": f.expected, "heard": f.heard, "margin": round(f.margin, 2)} for f in every]}
 
 
 def _warm(name, function, *args):
@@ -544,7 +560,12 @@ def state():
     return {"status": status, "mistakes": store.mistakes(), "pronunciation": store.pronunciation(),
             "notes": store.notes(),
             "lessons": store.lessons(), "sentences": SENTENCES, "level": level.summary(), "completed": store.completed(),
-            "stops": (stops := _stops()), "plan": _plan(stops), "writing": writing["on"]}
+            "stops": (stops := _stops()), "plan": _plan(stops), "writing": writing["on"], "tests": _tests()}
+
+
+def _tests():
+    """How many level tests are saved. An old tab sees here that its test is old."""
+    return sum(r["event"] == "test" for r in store.level_rows())
 
 
 writing = {"on": False, "known": set(), "plan": False}  # known: the personal lessons from before this writing
@@ -641,7 +662,8 @@ AHEAD = 2  # the next lesson, and one more
 
 
 def _to_write():
-    """``(what, about, urgent)`` for the teacher, or None: the plan, then its lessons, then old lessons to check."""
+    """``(what, about, urgent)`` for the teacher, or None: the plan, then its lessons, then old lessons to check.
+    Again: the plan of the lightest teacher is weak, so a better one writes once more the lines that have no lesson yet."""
     rules, plan = study.current(), study.saved()
     if not rules:
         return None
@@ -652,7 +674,11 @@ def _to_write():
     if plan:
         mine = [l for l in lessons if l.get("plan") == plan["test"]]
         ready, written = sum(l["id"] not in done for l in mine), {l["topic"] for l in mine}
-        step = next((s for s in plan["steps"] if s["situation"] not in written and ("lesson", s["situation"], len(done)) not in tried), None)
+        weak = [s for s in plan["steps"] if s["situation"] not in written]
+        if weak and plan["by"] == models.LITTLE.label and plan["made"] == rules["made"] and not doing \
+                and ("again", rules["made"], len(done)) not in tried and _better_writer():
+            return "again", {**rules, "trains": [s["skill"] for s in weak], "plan": plan, "weak": weak}, False
+        step = next((s for s in weak if ("lesson", s["situation"], len(done)) not in tried), None)
         if step and ready < AHEAD:
             return "lesson", {**step, "test": plan["test"]}, not ready
     old = next((l for l in lessons if l["id"] not in done and "checked" not in l and ("old", l["id"]) not in tried), None)
@@ -678,15 +704,33 @@ def _check_old(lesson):
     return found
 
 
+def _write_plan(about):
+    if "weak" in about and active.repo == models.LITTLE.repo:
+        raise HTTPException(409, "The better teacher did not load.")
+    return teacher.write_plan(_plan_facts(about), lambda text: print(f"Study plan, {text}", flush=True)), active.label
+
+
+def _save_plan(about, by, why, steps):
+    names = [{**s, "skill": study.NAMES[s["skill"]]} for s in steps]
+    store.save_study_plan(about["made"], by, why, names, study.focus_text(about["focus"], about["second"]))
+
+
 async def _write_next(what, about):
-    if what == "plan":
+    if what in ("plan", "again"):
         writing["plan"] = True
         try:
-            plan, by = await _on_writer(lambda: (teacher.write_plan(_plan_facts(about), lambda text: print(f"Study plan, {text}", flush=True)), active.label))
+            plan, by = await _on_writer(_write_plan, about)
+        except RuntimeError:
+            if what == "again":  # it stays as it is, and this was the only try
+                _save_plan(about, f"{about['plan']['by']}, tried again", about["plan"]["why"], about["plan"]["steps"])
+            raise
         finally:
             writing["plan"] = False
-        names = [{**s, "skill": study.NAMES[s["skill"]]} for s in plan["steps"]]
-        store.save_study_plan(about["made"], by, plan["why"], names)
+        steps, new = plan["steps"], list(plan["steps"])
+        if what == "again":  # each new line takes the place of a weak one of the same skill
+            place = lambda s: next((new.pop(i) for i, n in enumerate(new) if s in about["weak"] and n["skill"] == s["skill"]), s)
+            steps = [place(s) for s in about["plan"]["steps"]]
+        _save_plan(about, by, plan["why"], steps)
     elif what == "lesson":
         await _write_lesson(about["situation"], about["skill"], {"title": about["title"], "plan": about["test"]})
     elif await _on_writer(_check_old, about):
@@ -715,7 +759,7 @@ async def _write_ahead():
         try:
             while time.monotonic() >= pause and (todo := _to_write()) and _quiet(todo[2]):
                 what, about, _ = todo
-                key = (what, about["id"]) if what == "old" else (what, about["made" if what == "plan" else "situation"], len(_finished()))
+                key = (what, about["id"]) if what == "old" else (what, about["situation" if what == "lesson" else "made"], len(_finished()))
                 tried.add(key)
                 try:
                     await _write_next(what, about)
@@ -781,7 +825,7 @@ class LevelTest(BaseModel):
 def draw_test():
     """A new level test. It can be taken again at any time, with other questions."""
     call.clear()
-    return course.draw_test()
+    return {**course.draw_test(), "tests": _tests()}
 
 
 @app.post("/api/test")
@@ -801,13 +845,20 @@ class Check(BaseModel):
     question: str = Field(max_length=500)
     expected: str = Field(max_length=500)
     answer: str = Field(min_length=1, max_length=500)
+    why: str = Field("", max_length=500)
 
 
 @app.post("/api/check")
 async def check(body: Check):
-    if teacher._same(body.answer) == teacher._same(body.expected):
-        return {"right": True, "note": ""}
-    return await on_models("teacher", teacher.check, body.question, body.expected, body.answer)
+    asked = body.question, body.expected, body.answer, body.why
+    quick = teacher.quick_check(*asked)
+    if quick["right"] or writing["on"] or writing["plan"]:  # a lesson that it is writing takes a minute
+        return quick
+    try:
+        return await on_models("teacher", lambda: teacher.check(*asked, reasons=active.repo != models.LITTLE.repo))
+    except Exception as error:  # no memory for it now, or it failed
+        print(f"Answer not checked by the teacher: {getattr(error, 'detail', None) or repr(error)}", flush=True)
+        return quick
 
 
 @app.get("/api/events")
@@ -924,7 +975,7 @@ async def wake(body: Wake):
 
 
 class Soon(BaseModel):
-    model: Literal["voice", "ear", "transcriber"]
+    model: Literal["teacher", "voice", "ear", "transcriber"]
 
 
 @app.post("/api/ready")
@@ -932,7 +983,9 @@ async def ready_soon(body: Soon):
     """The student will need this model in a moment. The teacher keeps its place: it is counted the same with and without it."""
     global last_use
     last_use = time.monotonic()
-    await _wake(body.model, gently=True)
+    # The teacher moves others when it loads: early only with room for a whole call, and never while it writes.
+    if body.model != "teacher" or _planned() and not (writing["on"] or writing["plan"]):
+        await _wake(body.model, gently=True)
     return {"ready": status[body.model] == "ready"}
 
 
@@ -1007,7 +1060,7 @@ class Correct(BaseModel):
 
 @app.post("/api/correct")
 async def correct(body: Correct):
-    found = await on_models("teacher", teacher.correct, body.text)
+    found = await on_models("teacher", lambda: teacher.correct(body.text, reasons=active.repo != models.LITTLE.repo))
     store.add_mistakes(found)
     if not body.lesson and not teacher.is_portuguese(body.text):  # a lesson counts at the end
         level.after_message(len(body.text.split()), len(found))
@@ -1030,11 +1083,57 @@ async def transcribe(file: UploadFile = File(), portuguese: bool = Form(False)):
 
 
 @app.post("/api/pronounce")
-async def pronounce(file: UploadFile = File(), text: str = Form(min_length=1, max_length=300), lesson: str = Form("")):
-    result = await on_models("ear", _judge, await _audio(file), text)
+async def pronounce(file: UploadFile = File(), text: str = Form(min_length=1, max_length=300), lesson: str = Form(""), practice: str = Form("", max_length=60)):
+    waveform = await _audio(file)
+    result = await on_models("ear", _judge, waveform, text)
+    margins, result["kept"] = result.pop("margins"), ""
+    if practice and not lesson:
+        try:  # only when the student turned it on
+            shown = {k: result[k] for k in ("reasons", "findings", "unsure")}
+            result["kept"] = await asyncio.to_thread(last_practice.keep, practice, waveform, text, margins, shown)
+        except OSError as error:
+            print(f"The try was not kept: {error}", flush=True)
     if not result["reasons"] and not lesson:  # inside a lesson it counts at the end
         level.after_pronunciation(len(result["findings"]))
     return result
+
+
+class Keep(BaseModel):
+    on: bool
+
+
+class SaidRight(BaseModel):
+    id: str = Field(min_length=1, max_length=60)
+    position: int = Field(ge=0, le=300)
+    right: bool = True
+
+
+@app.get("/api/practice")
+def read_practice():
+    """Are the recordings of the last practice kept on this Mac? Off by default."""
+    return last_practice.info()
+
+
+@app.post("/api/practice")
+def keep_practice(body: Keep):
+    try:
+        last_practice.turn(body.on)
+    except OSError as error:
+        raise HTTPException(409, f"This did not work: {error}")
+    return last_practice.info()
+
+
+@app.post("/api/practice/clear")
+def clear_practice():
+    last_practice.clear()
+    return last_practice.info()
+
+
+@app.post("/api/practice/right")
+def said_right(body: SaidRight):
+    if not last_practice.mark(body.id, body.position, body.right):
+        raise HTTPException(404, "This try is not kept any more.")
+    return {}
 
 
 class Practiced(BaseModel):

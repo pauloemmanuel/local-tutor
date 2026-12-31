@@ -83,6 +83,11 @@ def current():
     return {**made, "test": len(tests), "made": f"test {len(tests)}, lesson {made['looked']}"}
 
 
+def focus_text(focus, second):
+    """For the file: a short plan does not show its focus by its lines."""
+    return f"{NAMES[focus]}, then {NAMES[second]}" if focus else "balanced"
+
+
 def saved():
     """The plan that the teacher wrote, or None. ``made`` says when: it is old when current() has another one."""
     found = store.study_plan()
@@ -90,8 +95,13 @@ def saved():
         return None
     skills = {name: s for s, name in NAMES.items()}
     steps = [{**row, "skill": skills.get(row["skill"], "")} for row in found["steps"]]
-    if len(steps) != 2 * KEEP or not all(s["skill"] and s["situation"] for s in steps):
+    known = {focus_text(f, s): (f, s) for f in SKILLS for s in SKILLS} | {"balanced": ("", "")}
+    said = known.get(found["focus"])
+    if not (KEEP if said else 2 * KEEP) <= len(steps) <= 2 * KEEP or not all(s["skill"] and s["situation"] for s in steps):
         return None  # edited by hand
+    if said:
+        return {**found, "steps": steps, "focus": said[0], "second": said[1]}
+    # From before the file said it.
     turns = [{s["skill"] for s in steps[:KEEP]}, {s["skill"] for s in steps[KEEP:]}]
     focus, second = (t.pop() if len(t) == 1 else "" for t in turns)
     return {**found, "steps": steps, "focus": focus, "second": second if focus else ""}

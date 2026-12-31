@@ -3,7 +3,9 @@ import { ArrowRight } from 'lucide-react';
 import { api } from '../services/api';
 import { isCold, markUsed } from '../hooks/modelWarmth';
 import { clock, useAudioRecorder } from '../hooks/useAudioRecorder';
+import { MyTries } from './HearYourself';
 import { Feedback, JudgedSentence } from './Judged';
+import KeepPractice from './KeepPractice';
 import { Button, Listen, MicButton, Notice, Working } from './ui';
 
 export const SOUNDS = {
@@ -26,6 +28,8 @@ const times = (n) => (n === 1 ? 'once' : `${n} times`);
 export default function Pronounce({ sentences, history, onError }) {
   const sounds = Object.keys(sentences);
   useEffect(() => api.doing('sounds'), []);
+  useEffect(() => () => api.silence(), []);
+  const [practice] = useState(() => Math.random().toString(36).slice(2)); // from opening this page until leaving it
   const [sound, setSound] = useState(() => hardest(sounds, history));
   const [index, setIndex] = useState(0);
   const [tries, setTries] = useState([]);
@@ -40,6 +44,7 @@ export default function Pronounce({ sentences, history, onError }) {
   const hard = count(history, sound);
 
   const finish = () => {
+    api.silence();
     setProblem(null);
     const good = tries.filter((t) => !t.reasons.length);
     if (good.length && good[0].findings.length) {
@@ -61,7 +66,7 @@ export default function Pronounce({ sentences, history, onError }) {
     setProblem(null);
     setWork(isCold('ear') ? 'Getting ready to hear your sounds. The first time takes some seconds.' : 'Checking your sounds…');
     try {
-      const result = await api.pronounce(blob, sentence);
+      const result = { ...await api.pronounce(blob, sentence, '', practice), blob };
       markUsed('ear');
       setTries((all) => [...all, result]);
     } catch (e) {
@@ -101,7 +106,7 @@ export default function Pronounce({ sentences, history, onError }) {
               <Notice tone="warn">I could not judge that one: {last.reasons.join('; ')}. Read the whole sentence again.</Notice>
             )}
             {sure && !work && <Notice tone="good">No mistake in the sounds I check. Go to the next sentence.</Notice>}
-            {judged && !work && <Feedback text={sentence} result={last} before={tries.slice(0, -1).filter((t) => !t.reasons.length).at(-1)} />}
+            {judged && !work && <Feedback text={sentence} result={last} before={tries.slice(0, -1).filter((t) => !t.reasons.length).at(-1)} blob={last.blob} disabled={locked} />}
             {problem && (
               <Notice tone="warn" onClose={() => setProblem(null)}>
                 <p>{problem.message}</p>
@@ -109,6 +114,8 @@ export default function Pronounce({ sentences, history, onError }) {
               </Notice>
             )}
           </div>
+
+          {!work && tries.length > 0 && <div className="mt-4"><MyTries blobs={tries.map((t) => t.blob)} text={sentence} disabled={locked} kept={Boolean(last.kept)} /></div>}
 
           <div className="mt-6 flex flex-wrap items-center justify-between gap-5">
             <div className="flex min-w-0 flex-1 basis-64 items-center gap-4">
@@ -136,6 +143,7 @@ export default function Pronounce({ sentences, history, onError }) {
           <p className="mt-8 max-w-prose text-soft">
             Sentence {(index % list.length) + 1} of {list.length}. One mark is only a hint. The same mark many times is a real problem.
           </p>
+          <KeepPractice news={last?.kept} disabled={locked} onDeleted={() => setTries((all) => all.map((t) => ({ ...t, kept: '' })))} />
         </section>
 
         <section aria-labelledby="sounds">

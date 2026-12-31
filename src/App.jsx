@@ -103,7 +103,15 @@ export default function App() {
     refresh();
     const events = api.events();
     events.onmessage = refresh;
-    return () => events.close();
+    // An old tab: another one may have saved a level or a lesson.
+    const look = () => { if (!document.hidden) refresh(); };
+    window.addEventListener('focus', look);
+    document.addEventListener('visibilitychange', look);
+    return () => {
+      events.close();
+      window.removeEventListener('focus', look);
+      document.removeEventListener('visibilitychange', look);
+    };
   }, [refresh]);
 
   const pick = (id) => { setError(''); setTab(id); };

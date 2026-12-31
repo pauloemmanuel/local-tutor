@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import { CircleCheck, CircleHelp, CircleX } from 'lucide-react';
 import { api } from '../services/api';
+import { HearYourself } from './HearYourself';
 import { Listen } from './ui';
 
 // Not only a color: the line is also different, and the list under the sentence has an icon and a text.
@@ -60,8 +62,29 @@ const Line = ({ icon: Icon, tone, children, action }) => (
   </li>
 );
 
-/** What to change, word by word. `before` is the try before this one: a word that was wrong there says how it is now. */
-export function Feedback({ text, result, before }) {
+/** The student does not agree with a red word. Only a mark beside the recording that is kept: no score changes. */
+function SaidRight({ id, position }) {
+  const [on, setOn] = useState(false);
+  const [problem, setProblem] = useState('');
+  const press = async () => {
+    setProblem('');
+    try {
+      await api.saidRight(id, position, !on);
+      setOn(!on);
+    } catch (e) {
+      setProblem(e.message);
+    }
+  };
+  return (
+    <span className="mt-1 block">
+      <button type="button" aria-pressed={on} onClick={press} className={`-ml-3 min-h-11 rounded-lg px-3 font-bold hover:bg-ink/10 ${on ? 'text-good' : 'text-soft'}`}>{on ? 'Marked: I said it right' : 'I said it right'}</button>
+      {problem && <span role="alert" className="text-bad">{problem}</span>}
+    </span>
+  );
+}
+
+/** What to change, word by word. `before` is the try before this one: a word that was wrong there says how it is now. `blob`: the recording of this try. */
+export function Feedback({ text, result, before, blob, disabled }) {
   if (!good(result)) return null;
   const words = text.split(' ');
   const marks = marksOf(result);
@@ -76,7 +99,9 @@ export function Feedback({ text, result, before }) {
         const unsure = at(p, result.unsure);
         const { word } = [...red, ...unsure][0];
         return (
-          <Line key={p} icon={red.length ? CircleX : CircleHelp} tone={red.length ? 'text-bad' : 'text-warn'} action={<Listen text={word} slow label="Hear the word" />}>
+          <Line key={p} icon={red.length ? CircleX : CircleHelp} tone={red.length ? 'text-bad' : 'text-warn'} action={(
+            <span className="flex flex-wrap items-center"><Listen text={word} slow label="Hear the word" />{blob && result.times?.[p] && <HearYourself blob={blob} text={word} span={result.times[p]} disabled={disabled} />}</span>
+          )}>
             <strong className="block text-xl"><Word text={word} marks={marks.filter(([f]) => f.position === p)} /></strong>
             {red.map((f) => (
               <span key={f.sound} className="mt-1 block">
@@ -85,6 +110,7 @@ export function Feedback({ text, result, before }) {
               </span>
             ))}
             {unsure.length > 0 && <span className="mt-1 block">{was.includes(p) && !red.length ? 'It was wrong before. Now ' : ''}I'm not sure about {red.length ? `the "${unsure[0].letters ? word.slice(...unsure[0].letters) : word}"` : 'this one'}. Try once more.</span>}
+            {red.length > 0 && result.kept && <SaidRight key={`${result.kept}-${p}`} id={result.kept} position={p} />}
           </Line>
         );
       })}

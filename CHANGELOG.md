@@ -4,6 +4,33 @@ All notable changes to Local Tutor are listed here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.3.0] - 2026-12-31
+
+Hear your own voice, and fix your own mistakes.
+
+### Added
+
+- **Fix your answer, then continue.** After a wrong written answer in a lesson, your first answer stays on the page with the wrong words marked. You get a hint, write it again, and see both versions.
+- **Hear yourself.** On the Pronunciation page you can play your recording, or only one word of it, and compare it with the teacher.
+- **Keep my last practice.** Off by default. When you turn it on, the recordings of your last practice stay in `~/english/last-practice`, so the feedback can be checked with a real voice. A new practice replaces the old one, and turning it off deletes everything.
+- **"I said it right".** With the last practice on, you can mark a red word that you do not agree with.
+
+### Changed
+
+- When the teacher cannot check a written answer, the app says so and shows its own answer, instead of deciding alone.
+- The lightest teacher (2B) still corrects you, but no longer shows its reasons, because some of them were false.
+- A study plan written by the lightest teacher is written again when a better one fits in memory.
+
+### Fixed
+
+- The study plan could be lost: when one of its six lessons was not good, the app threw away the other five.
+- An old tab could show the level test again after the result was saved.
+
+### Known limits
+
+- With the lightest teacher, 2 of 10 good answers were marked as wrong in the last test. You can always continue.
+- "Hear yourself" is not offered for a word when the app is not sure where it starts and ends.
+
 ## [1.2.0] - 2026-12-31
 
 A better teacher for Macs with 24 GB, a study plan that comes from your level test, fairer pronunciation feedback, and much less pressure on your memory and your SSD.
@@ -67,6 +94,7 @@ The app was rebuilt from zero as a full teacher.
 
 - First release: a local English tutor for Apple Silicon.
 
+[1.3.0]: https://github.com/pauloemmanuel/local-tutor/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/pauloemmanuel/local-tutor/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/pauloemmanuel/local-tutor/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/pauloemmanuel/local-tutor/releases/tag/v1.0.0

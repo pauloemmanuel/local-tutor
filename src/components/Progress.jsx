@@ -197,7 +197,7 @@ export default function Progress({ onRetake, level = null, completed = [], mista
 
         <section className="space-y-4">
           <Title>Your latest mistakes</Title>
-          {!latest.length && <p className="text-soft">Nothing here yet. After you talk or type, each mistake is saved with its correction and the reason.</p>}
+          {!latest.length && <p className="text-soft">Nothing here yet. After you talk or type, each mistake is saved with its correction.</p>}
           <ul className="divide-y divide-line">
             {latest.slice(0, more ? 30 : 6).map((m, i) => (
               <li key={i} className="grid gap-x-8 gap-y-1 py-3 text-ink md:grid-cols-2">
@@ -205,7 +205,7 @@ export default function Progress({ onRetake, level = null, completed = [], mista
                   <span className="sr-only">You wrote: </span><span className="text-bad line-through">{m.wrote}</span>
                   <span className="sr-only">. Correct: </span><strong className="block text-lg text-good">{m.correct}</strong>
                 </p>
-                <p className="text-soft">{m.why}</p>
+                {m.why && <p className="text-soft">{m.why}</p>}
               </li>
             ))}
           </ul>

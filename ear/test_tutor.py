@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import unittest
+import wave
 from collections import Counter
 from datetime import date, timedelta
 from pathlib import Path
@@ -23,7 +24,9 @@ os.environ.pop("TUTOR_MODEL", None)
 import numpy as np
 
 import course
+import check_practice
 import download
+import last_practice
 import letters
 import level
 import memory
@@ -414,6 +417,64 @@ class Study(Files):
         self.assertIn("conversation was your weakest skill: 1.4 of 5", plan["why"])  # no good reason: the measured one
         self.assertEqual(self.write_plan(*[few(0)] * 5)[0], None)
 
+    def test_a_cut_answer_gives_its_complete_lessons(self):
+        whole = json.dumps(self.draft(), ensure_ascii=False)
+        cut = whole[:whole.index("Plan the next quarter") + 40]
+        odd = whole.replace("Choose a database", 'Choose a "good" database').replace("\\", "")
+        for text, titles, why in ((cut, [0, 1, 2, 3], self.WHY), (odd, [0, 1, 3, 4, 5], self.WHY), (cut[cut.index('"lessons"'):], [0, 1, 2, 3], ""), (whole[:whole.index('"lessons"')], [], self.WHY)):
+            with mock.patch.object(teacher, "_generate", return_value="```json\n" + text):
+                data = teacher._json("", "", 1, rescue=teacher._cut_plan)
+                self.assertEqual(([l["title"] for l in data["lessons"]], data["why"]), ([self.WORK[i][0] for i in titles], why))
+                self.assertRaises(ValueError, teacher._json, "", "", 1)  # only for the plan
+        self.assertRaises(ValueError, teacher._cut_plan, "I can't do that")
+
+    def test_the_live_failure_of_the_plan(self):
+        """5 of 6 lessons, and then only answers that were cut, because the teacher wrote six lessons for the missing one."""
+        asked = []
+
+        def generate(*answers):
+            answers = iter(answers)
+            return lambda messages, tokens, _: (asked.append((messages, tokens)), next(answers))[1]
+        lessons = self.draft()["lessons"]
+        first = json.dumps({"why": self.WHY, "lessons": lessons[:5]})
+        with mock.patch.object(teacher, "correct", return_value=[]):
+            with mock.patch.object(teacher, "_generate", generate(first, json.dumps({"why": "", "lessons": [lessons[5], *lessons[:5]]})[:300])):
+                self.assertEqual(len(teacher.write_plan(self.plan_facts())["steps"]), 6)
+            (one, many), (two, few) = asked
+            self.assertGreater(many, 2 * few)
+            for messages, count, skills in ((one, "Write 6 lessons, no more.", 6), (two, "Write 1 lesson, no more.", 1)):
+                self.assertIn(count, messages[-1]["content"])
+                self.assertIn(count, messages[1]["content"])  # the example too
+                self.assertEqual(len(json.loads(messages[2]["content"])["lessons"]), skills)
+
+    def test_a_lesson_that_never_comes_does_not_cost_the_plan(self):
+        import server
+
+        for good, why in ((5, self.WHY), (3, self.WHY), (2, "")):
+            some = {"why": self.WHY, "lessons": self.draft()["lessons"][6 - good:]}
+            plan, notes, _ = self.write_plan(some, *[ValueError("cut")] * 4)
+            if not why:
+                self.assertIsNone(plan)
+                continue
+            self.assertEqual((len(plan["steps"]), all(plan["steps"]), plan["why"]), (good, True, self.WHY))
+            self.test()
+            rules = study.current()
+
+            async def writer(*_):
+                return plan, "4B"
+            with mock.patch.object(server, "_on_writer", writer):
+                asyncio.run(server._write_next("plan", rules))
+            saved = study.saved()
+            self.assertEqual((saved["focus"], saved["second"], len(saved["steps"])), (rules["focus"], rules["second"], good))  # also when the lessons of the focus are the missing ones
+            shown = server.state()["plan"]
+            self.assertEqual((len(shown["steps"]), shown["writing"], shown["focus"]), (good, "", rules["focus"]))
+            self.assertEqual(server._to_write()[0], "lesson")
+
+    def test_one_bad_line_costs_only_itself(self):
+        lessons = self.draft()["lessons"]
+        plan, notes, _ = self.write_plan({"lessons": [{"skill": "conversation"}, "x", *lessons]}, {"why": self.WHY, "lessons": None})
+        self.assertEqual((len(plan["steps"]), plan["why"], notes[-1]), (6, self.WHY, "attempt 2: good"))
+
     def test_a_correction_does_not_cost_the_plan(self):
         """The corrections of the first real run: some are not needed, one breaks the form."""
         work = [("Ask a client", "You ask a client about the new screen, and he is in a hurry."), ("Present to people", "You present the numbers to a team that does not know you."), *self.WORK[2:]]
@@ -523,6 +584,55 @@ class Study(Files):
         self.assertEqual(self.ahead(), ["plan"])
         self.assertEqual(server.state()["plan"]["why"], self.WHY)
         self.assertEqual(server.state()["plan"]["focus"], "talk")
+
+    def weak(self, better=True, **more):
+        import server
+
+        return mock.patch.multiple(server, _better_writer=lambda: better, **more)
+
+    OTHER = [(f"New {i}", f"You {i} {'abcdef'[i] * 5} {'ghijkl'[i] * 5} today.") for i in range(6)]
+
+    def test_a_better_teacher_writes_a_weak_plan_again_once(self):
+        import server
+
+        self.test()
+        store.save_study_plan("test 1, lesson 0", "2B", "Weak.", [{"skill": study.NAMES[s], "title": t, "situation": x} for s, (t, x) in zip(["talk"] * 3 + ["grammar"] * 3, self.WORK)], "conversation, then grammar")
+        with self.weak(better=False):
+            self.assertEqual(len(self.ahead()), 2)  # two lessons, and no new plan
+        lines = lambda: [s["title"] for s in study.saved()["steps"]]
+        old, new = [t for t, _ in self.WORK], [t for t, _ in self.OTHER]
+        with self.weak(doing={"page": ["lesson"]}):
+            self.assertIsNone(server._to_write())
+        again = self.draft(trains=["talk"] + ["grammar"] * 2, work=self.OTHER)  # one line never came
+        with self.weak():
+            self.assertEqual(server._to_write()[1]["trains"], ["talk"] + ["grammar"] * 3)
+            self.assertEqual(self.ahead(again), ["plan"])
+            self.assertEqual((lines(), study.saved()["by"], study.saved()["why"]), ([*old[:2], *new[:3], old[5]], "4B", self.WHY))
+            self.assertEqual([s["status"] for s in server.state()["plan"]["steps"]], ["current", "ready"] + ["planned"] * 4)
+            server.tried.clear()
+            self.assertEqual(self.ahead(again), [])
+
+    def test_a_weak_plan_that_cannot_be_better_stays(self):
+        import server
+
+        self.test()
+        store.save_study_plan("test 1, lesson 0", "2B", "Weak.", [{"skill": study.NAMES[s], "title": t, "situation": x} for s, (t, x) in zip(["talk"] * 3 + ["grammar"] * 3, self.WORK)], "conversation, then grammar")
+        with self.weak(active=models.LITTLE), self.assertRaises(server.HTTPException):
+            server._write_plan(server._to_write()[1])  # the better one did not load: this was not a try
+        with self.weak():
+            self.assertEqual(self.ahead()[0], "plan")
+            self.assertEqual((study.saved()["why"], study.saved()["by"], [s["title"] for s in study.saved()["steps"]]), ("Weak.", "2B, tried again", [t for t, _ in self.WORK]))
+            server.tried.clear()  # the app opened again
+            self.assertNotIn("plan", self.ahead(self.draft()))
+
+    def test_looking_for_a_better_writer_loads_nothing(self):
+        import server
+
+        for ready, active, writer, call, found in (("ready", models.MIDDLE, None, 0, True), ("ready", models.LITTLE, models.LITTLE, 1, False), ("ready", models.LITTLE, models.MIDDLE, -1, True),
+                                                   ("ready", models.LITTLE, models.MIDDLE, 1, False), ("asleep", None, models.MIDDLE, 1, True), ("asleep", models.MIDDLE, None, 1, False)):
+            with mock.patch.dict(server.status, teacher=ready), mock.patch.multiple(server, active=active, _writer=lambda: writer, _call_room=lambda _: call, _start=mock.AsyncMock()):
+                self.assertEqual(server._better_writer(), found)
+                server._start.assert_not_called()
 
     def test_a_lesson_that_fails_is_not_tried_again_and_again(self):
         self.test()
@@ -825,6 +935,14 @@ class Level(Files):
         for known, result in (([], "A1"), (["A2"], "A2"), (["A2", "B1"], "B1"), (["A2", "B1", "B2"], "B2"), (["A2", "B1", "B2", "C1"], "C1")):
             self.assertEqual(self.place(*known), result, known)
 
+    def test_an_old_tab_can_see_that_its_test_is_old(self):
+        import server
+
+        self.assertEqual((server.state()["tests"], server.draw_test()["tests"]), (0, 0))
+        store.add_level("B1", dict.fromkeys(level.SKILLS, 2.5), "test", "x")
+        store.add_level("B1", dict.fromkeys(level.SKILLS, 2.5), "lesson x", "x")
+        self.assertEqual((server.state()["tests"], server.draw_test()["tests"]), (1, 1))
+
     def test_the_file_says_which_teacher_judged_the_test(self):
         self.place("A2", writing=2.5, judge="2B")
         self.assertEqual(level.summary()["history"][0]["why"], "Level test: questions, writing. Judged by the 2B teacher")
@@ -1003,14 +1121,232 @@ class Letters(unittest.TestCase):
                 sys.modules.update({name: mock.MagicMock() for name in ("torch", "openpronounce")})
             import ear
             self.sure_and_unsure(ear, server)
+            self.word_times(ear)
+
+    def word_times(self, ear):
+        def at(*spans, seconds=2.0, clear=()):
+            """Words of two sounds on 100 frames of 0.02 s. ``clear``: the sounds that are heard well."""
+            frames = np.full((100, 9), np.log(0.01))
+            for i in clear:
+                frames[spans[i][0], i + 1] = np.log(0.9)
+            score = mock.Mock(index={str(i): i + 1 for i in range(8)}, frames=mock.Mock(numpy=lambda: frames))
+            words = [[str(i), str(i + 1)] for i in range(0, len(spans), 2)]
+            with mock.patch.object(ear.phones, "normalize_phones", lambda s: s), mock.patch.object(ear.alignment, "fits", return_value=True), \
+                    mock.patch.object(ear.alignment, "forced_align", return_value=(list(spans), 0.0)):
+                return ear.times((["w"] * len(words), words, score), seconds)
+
+        spans = (10, 11), (15, 16), (20, 21), (30, 31)
+        self.assertEqual(at(*spans, clear=range(4)), [[0.1, 0.36], [0.36, 0.9]])  # some air, but nothing of the word beside it
+        self.assertEqual(at(*spans, clear=(0, 1, 2)), [[0.1, 0.36], None])  # half of the sounds: not certain
+        self.assertEqual(at((0, 1), (1, 2), clear=(0, 1)), [None])  # too short for a word
+        self.assertEqual(at((2, 3), (98, 99), clear=(0, 1)), [None])  # too long
 
     def sure_and_unsure(self, ear, server):
         found = [ear.Finding("three", 0, "th", "θɹi", "tɹi", 3.1, (0, 2), "T"), ear.Finding("thank", 1, "th", "θæŋk", "tæŋk", 2.9, (0, 2), "T"), ear.Finding("ship", 2, "short-i", "", "", 0.4)]
         self.assertEqual(set(ear.LIMITS), set(ear.HINTS))
-        with mock.patch.object(ear, "problems", return_value=[]), mock.patch.object(ear, "listen", return_value=found):
-            result = server._judge(None, "x")
+        with mock.patch.object(ear, "problems", return_value=[]), mock.patch.object(ear, "hear", return_value=((), (), None)), \
+                mock.patch.object(ear, "margins", return_value=[*found, found[0], ear.Finding("dog", 3, "th", "", "", -2.0)]), mock.patch.object(ear, "times", return_value=[[0, 1]]):
+            result = server._judge(np.zeros(16000), "x")
+        self.assertEqual((len(result["margins"]), result["margins"][-1]["margin"], result["times"]), (5, -2.0, [[0, 1]]))  # also what the page does not show
         self.assertEqual(([f["word"] for f in result["findings"]], [f["word"] for f in result["unsure"]]), (["three"], ["thank", "ship"]))
         self.assertEqual((result["findings"][0]["say"], result["findings"][0]["letters"], result["findings"][0]["told"]), ("", (0, 2), "T"))
+
+
+class Answers(unittest.TestCase):
+    """A written answer that the student can fix."""
+
+    FIX = "Fix: The lessons is too simple.", "The lessons are too simple."
+
+    def test_only_the_wrong_words_are_marked(self):
+        for ours, answer, wrong, gaps in (
+                (self.FIX[1], "The lessons is too simple", [2], []), ("They are not ready.", "they aren't  ready", [], []), ("They are not ready yet.", "They isn't ready yet", [1], []),
+                ("I need help with the deploy.", "I need help the deploy", [], [3]), ("I will wait here.", "I will wait", [], [3]), ("I go home.", "I go to home", [2], []), ("Yes, I agree.", "Yes , I am agree", [3], [])):
+            self.assertEqual(teacher.marked(ours, answer), {"wrong": wrong, "gaps": gaps}, answer)
+
+    GOOD = ((  # what a student can write, and our answer: another good way
+        "Could you help me?", "Can you help me?"), ("I have finished.", "I finished."), ("We must test it.", "We need to test it."), ("Our team is ready", "The team is ready."),
+        ("He works at home", "He works from home."), ("We need to test that.", "We need to test it."), ("I'd prefer to wait.", "I'd rather wait."), ("I completed the task.", "I finished the task."),
+        ("I'll send you the file today.", "I'll send the file today."), ("The lesson is too simple.", "The lessons are too simple."))
+    BAD = (("I am agree with you", "I agree with you."), ("He has 30 years", "He is 30 years old."), ("Depends of the client", "It depends on the client."), ("I work here since two years", "I have worked here for two years."),
+           ("She don't like", "She doesn't like it."), ("Explain me it", "Explain it to me."), ("I need help the deploy", "I need help with the deploy."), ("I finish yesterday", "I finished yesterday."))
+
+    def found(self, question, ours, answer):
+        result = teacher.quick_check(question, ours, answer, "The reason")
+        wrong = not result["right"] and not result["doubt"]
+        self.assertEqual((result["note"], bool(result["wrong"] or result["gaps"])), ("The reason", True) if wrong else ("", False), answer)  # marks only on what is wrong
+        return "wrong" if wrong else "right" if result["right"] else "doubt"
+
+    def test_without_the_teacher_only_what_is_certain_is_wrong(self):
+        for answer, ours in self.GOOD:
+            for question in ("Translate: x", "Fix: The lessons is too simple."):
+                self.assertEqual(self.found(question, ours, answer), "doubt", answer)
+        for answer, ours in self.BAD:
+            self.assertEqual(self.found("Translate: x", ours, answer), "doubt", answer)  # never right
+            self.assertEqual(self.found(f"Fix: {answer}.", ours, answer), "wrong", answer)
+        fix = self.FIX
+        for question, ours, answer, found in (
+                (*fix, "the lessons are too simple", "right"), ("Translate: x", "They are not ready.", "They aren't ready", "right"), ("Translate: x", "I can't go.", "I cannot go", "right"),
+                (*fix, "Well, the lessons is too simple.", "wrong"), ("Translate: x", "I finished the task.", "asdf", "wrong"), ("Translate: x", "I have to go now.", "Eu tenho que ir agora", "wrong"),
+                ("Translate: x", "Thanks.", "Thank you", "doubt"), ("Fix: I am agree with you.", "I agree with you.", "I am sure I agree with you", "doubt")):
+            self.assertEqual(self.found(question, ours, answer), found, answer)
+
+    def test_the_reason_never_gives_the_answer(self):
+        self.assertEqual(teacher.quick_check(*self.FIX, "The lessons is too simple", "Say: the lessons are too simple.")["note"], "")
+        with mock.patch.object(teacher, "correct", return_value=[{"wrote": "is", "correct": self.FIX[1], "why": "'Lessons' is plural"}]):
+            self.assertEqual(teacher.check(*self.FIX, "The lessons is too simple")["note"], "'Lessons' is plural")
+
+    def test_the_lightest_teacher_gives_no_reasons(self):
+        import server
+
+        async def here(_, function, *args):
+            return function(*args)
+        body = server.Check(question="Translate: x", expected="I agree with you.", answer="I am agree with you", why="Agree is a verb")
+        for one, why, note in ((models.LITTLE, "Agree is a verb", "Agree is a verb"), (models.LITTLE, "", ""), (models.MIDDLE, "", "Missing 'am'")):
+            for found, says in (([{"wrote": "am", "correct": "", "why": "Missing 'am'"}], None), ([], {"right": False, "note": "Missing 'am'"})):
+                with mock.patch.object(server, "on_models", here), mock.patch.object(server, "active", one), mock.patch.object(teacher, "correct", return_value=found), mock.patch.object(teacher, "_json", return_value=says):
+                    result = asyncio.run(server.check(body.model_copy(update={"why": why})))
+                self.assertEqual((result["right"], result["note"], result["wrong"]), (False, note, [1]))
+
+    def test_the_teacher_decides_a_different_answer(self):
+        with mock.patch.object(teacher, "correct", return_value=[]):
+            for said, found in (({"right": True}, (True, False)), ({"right": False, "note": "No."}, (False, False)), (ValueError(), (False, True))):
+                with mock.patch.object(teacher, "_json", side_effect=[said]):
+                    result = teacher.check("Translate: x", "I'd rather wait.", "I prefer to wait.")
+                self.assertEqual((result["right"], result["doubt"]), found)
+
+    def test_the_teacher_is_asked_unless_it_cannot(self):
+        import server
+
+        body = lambda answer: server.Check(question="Translate: x", expected="I'd rather wait.", answer=answer)
+        before, no = store.fingerprint(), server.HTTPException(409, "Not enough free memory")
+        for answer, writing, says, asked, found in (("i'd rather wait", False, None, 0, "right"), ("I prefer to wait.", False, {"right": True, "doubt": False}, 1, "right"),
+                                                    ("I prefer to wait.", True, None, 0, "doubt"), ("I prefer to wait.", False, no, 1, "doubt"), ("I prefer to wait.", False, ValueError("x"), 1, "doubt")):
+            with mock.patch.dict(server.writing, on=writing), mock.patch.object(server, "on_models", mock.AsyncMock(side_effect=[says])) as models_, mock.patch("builtins.print"):
+                result = asyncio.run(server.check(body(answer)))
+            self.assertEqual((models_.call_count, "right" if result["right"] else "doubt" if result["doubt"] else ""), (asked, found))
+        self.assertEqual(store.fingerprint(), before)
+
+
+class NoReasons(Files):
+    def test_a_correction_of_the_lightest_teacher_has_no_reason(self):
+        import server
+
+        async def here(_, function, *args):
+            return function(*args)
+        found = {"wrote": "I am agree", "correct": "I agree", "why": "It does not take a subject.", "type": "verb-form"}
+        for one, text, why in ((models.MIDDLE, "I am agree", found["why"]), (models.LITTLE, "So I am agreed", "")):
+            with mock.patch.multiple(server, on_models=here, active=one), mock.patch.object(teacher, "_correct", return_value=[{**found, "wrote": text}]):
+                shown = asyncio.run(server.correct(server.Correct(text=f"{text} with you.")))["mistakes"]
+            self.assertEqual(shown, [{**found, "wrote": text, "why": why}])
+        self.assertEqual([(m["wrote"], m["type"], m["why"]) for m in store.mistakes()], [("I am agree", "verb-form", found["why"]), ("So I am agreed", "verb-form", "")])  # the saved reason stays
+
+
+class LastPractice(Files):
+    """Recordings on the disk: only the last practice, only when the student turned it on."""
+
+    SOUND = np.zeros(1600, np.float32)
+    MARGINS = [{"word": "three", "position": 1, "sound": "th", "expected": "θɹi", "heard": "tɹi", "margin": 3.4}, {"word": "ship", "position": 0, "sound": "short-i", "expected": "ʃɪp", "heard": "ʃip", "margin": -1.2}]
+
+    def keep(self, practice="a", sentence="Ship three."):
+        return last_practice.keep(practice, self.SOUND, sentence, self.MARGINS, {"reasons": [], "findings": [], "unsure": []})
+
+    def files(self):
+        return sorted(p.name for p in last_practice.folder().iterdir()) if last_practice.folder().exists() else None
+
+    def test_off_means_no_file_at_all(self):
+        self.assertEqual((self.keep(), last_practice.info()["on"], self.files()), ("", False, None))
+        last_practice.clear()
+        last_practice.turn(False)
+        self.assertEqual(list(store.ROOT.iterdir()), [])
+
+    def test_the_server_keeps_nothing_unless_it_is_on(self):
+        import server
+
+        result = lambda *_: {"reasons": [], "findings": [], "unsure": [], "times": [], "margins": self.MARGINS}
+        ask = lambda lesson="", practice="a": asyncio.run(server.pronounce(None, "Ship three.", lesson, practice))
+        with mock.patch.object(server, "_audio", mock.AsyncMock(return_value=self.SOUND)), mock.patch.object(server, "on_models", mock.AsyncMock(side_effect=result)), mock.patch.object(server.level, "after_pronunciation"):
+            self.assertEqual((ask()["kept"], self.files()), ("", None))
+            last_practice.turn(True)
+            self.assertEqual((ask("intro")["kept"], ask(practice="")["kept"], self.files()), ("", "", ["keep.on"]))  # a lesson and a test are not a practice
+            one = ask()
+            self.assertEqual((one["kept"], "margins" in one), (last_practice.tries()[0]["id"], False))
+            with mock.patch.object(last_practice, "keep", side_effect=OSError("disk full")), mock.patch("builtins.print"):
+                self.assertEqual(ask()["kept"], "")  # the feedback still comes
+
+    def test_a_new_practice_replaces_the_old_one(self):
+        last_practice.turn(True)
+        self.keep()
+        self.keep()
+        self.assertEqual(self.files(), ["keep.on", "tries.jsonl", "try-001.wav", "try-002.wav"])
+        self.keep("b", "Another one.")
+        self.assertEqual((self.files(), [t["sentence"] for t in last_practice.tries()]), (["keep.on", "tries.jsonl", "try-001.wav"], ["Another one."]))
+        with wave.open(str(last_practice.folder() / "try-001.wav")) as sound:
+            self.assertEqual((sound.getframerate(), sound.getnchannels(), sound.getnframes()), (16000, 1, 1600))
+        self.assertEqual((last_practice.folder() / "try-001.wav").stat().st_mode & 0o077, 0)  # only for this user
+
+    def test_the_oldest_tries_leave(self):
+        last_practice.turn(True)
+        for _ in range(last_practice.TRIES + 2):
+            self.keep()
+        self.assertEqual((len(last_practice.tries()), last_practice.tries()[0]["file"], len(self.files())), (30, "try-003.wav", 32))
+        with mock.patch.object(last_practice, "BYTES", 12_000):
+            self.keep()
+            self.assertLessEqual(last_practice._size(), 12_000)
+        self.assertEqual(last_practice.tries()[-1]["file"], "try-033.wav")
+        self.assertEqual(len(self.files()), len(last_practice.tries()) + 2)
+
+    def test_deleting_takes_only_our_files(self):
+        last_practice.turn(True)
+        self.keep()
+        (last_practice.folder() / "my notes.txt").write_text("mine")
+        last_practice.clear()
+        self.assertEqual((self.files(), last_practice.info()["on"]), (["keep.on", "my notes.txt"], True))
+        self.keep()
+        last_practice.turn(False)
+        self.assertEqual((self.files(), last_practice.info()["on"], self.keep()), (["my notes.txt"], False, ""))
+
+    def test_a_link_is_never_followed(self):
+        with tempfile.TemporaryDirectory() as other:
+            other = Path(other)
+            for name in ("keep.on", "tries.jsonl", "try-001.wav"):
+                (other / name).write_text("mine")
+            last_practice.folder().symlink_to(other)  # the folder itself
+            self.assertEqual((last_practice.info()["on"], self.keep()), (False, ""))
+            self.assertRaises(OSError, last_practice.turn, True)
+            last_practice.clear()
+            last_practice.turn(False)
+            last_practice.folder().unlink()
+            last_practice.turn(True)
+            for name in ("try-001.wav", "tries.jsonl"):
+                (last_practice.folder() / name).symlink_to(other / name)
+            self.assertRaises(OSError, self.keep)
+            (last_practice.folder() / "tries.jsonl").unlink()
+            last_practice.clear()
+            self.keep()
+            last_practice.turn(False)
+            self.assertEqual(self.files(), ["try-001.wav"])  # the link stays, and what it shows too
+            self.assertEqual({p.read_text() for p in other.iterdir()}, {"mine"})
+
+    def test_i_said_it_right_changes_only_the_mark(self):
+        last_practice.turn(True)
+        id = self.keep()
+        before, scores = last_practice.tries()[0], store.fingerprint()
+        self.assertTrue(last_practice.mark(id, 1, True))
+        self.assertEqual(last_practice.tries()[0], {**before, "said_right": [1]})
+        self.assertIn("I said it right", "\n".join(check_practice.report(last_practice.tries(), {"th": 3.0, "short-i": 1.0})))
+        self.assertTrue(last_practice.mark(id, 1, False))
+        self.assertEqual((last_practice.tries()[0]["said_right"], store.fingerprint()), ([], scores))
+        last_practice.clear()
+        self.keep()
+        self.assertFalse(last_practice.mark(id, 1, True))  # a try that was deleted
+
+    def test_the_report_uses_the_limits_of_today(self):
+        last_practice.turn(True)
+        self.keep()
+        for limit, found in ((3.0, "red"), (4.0, "yellow")):
+            lines = check_practice.report(last_practice.tries(), {"th": limit, "short-i": 1.0})
+            self.assertIn("Ship three.", lines[1])
+            self.assertTrue(lines[2].endswith("ok") and lines[3].endswith(found), lines)
 
 
 class Voices(unittest.TestCase):
@@ -1540,6 +1876,13 @@ class Room(unittest.TestCase):
 
         with mock.patch.object(self.server, "_waking", asyncio.Lock()):
             return asyncio.run(ask())
+
+    def test_the_teacher_wakes_early_only_with_room_for_a_call(self):
+        for free, writing, ready in ((10.8, False, "9B"), (8.7, False, "4B"), (4.4, False, ""), (10.8, True, "")):
+            with self.subTest(free=free, writing=writing), mock.patch.dict(self.server.writing, on=writing):
+                self.mac(24, free)
+                self.assertEqual(self.soon("voice", "teacher")[1], bool(ready))
+                self.assertEqual((self.server.active.label if self.server.active else "", "voice" in self.lost), (ready, False))
 
     def test_a_model_for_later_loads_only_beside_the_others(self):
         for free, label, ready in ((10.8, "9B", [True] * 3), (8.7, "4B", [True] * 3), (5.2, "2B", [True, False, True]), (4, "", [False] * 3)):

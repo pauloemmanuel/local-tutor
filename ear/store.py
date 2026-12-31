@@ -49,7 +49,7 @@ Scores from 0 to 100. "-" means the step was skipped.
 """
 PLAN_HEADER = """# My study plan
 
-Written by the teacher ({by}) after: {made}. A new plan takes its place after 3 lessons or a new level test.
+Written by the teacher ({by}) after: {made}.{focus} A new plan takes its place after 3 lessons or a new level test.
 
 {why}
 
@@ -218,17 +218,17 @@ def study_plan():
     """The plan written by the teacher, or None. The rules about it are in study.py."""
     path = ROOT / "study-plan.md"
     text = path.read_text(encoding="utf-8") if path.exists() else ""
-    head = re.search(r"^Written by the teacher \((.*?)\) after: (test (\d+), lesson \d+)\..*\n+(.+)$", text, re.M)
+    head = re.search(r"^Written by the teacher \((.*?)\) after: (test (\d+), lesson \d+)\.(?: Focus: (.*?)\.)?.*\n+(.+)$", text, re.M)
     rows = _rows("study-plan.md", ["date", "skill", "title", "situation"])
-    return {"by": head[1], "made": head[2], "test": int(head[3]), "why": head[4].strip(), "steps": rows} if head and rows else None
+    return {"by": head[1], "made": head[2], "test": int(head[3]), "focus": head[4] or "", "why": head[5].strip(), "steps": rows} if head and rows else None
 
 
-def save_study_plan(made, by, why, steps):
+def save_study_plan(made, by, why, steps, focus=""):
     ROOT.mkdir(parents=True, exist_ok=True)
     path = ROOT / "study-plan.md"
     draft = path.with_suffix(".tmp")
     rows = "".join(f"| {date.today()} | {_cell(s['skill'])} | {_cell(s['title'])} | {_cell(s['situation'])} |\n" for s in steps)
-    draft.write_text(PLAN_HEADER.format(by=by, made=made, why=" ".join(why.split())) + rows, encoding="utf-8")
+    draft.write_text(PLAN_HEADER.format(by=by, made=made, focus=f" Focus: {focus}." if focus else "", why=" ".join(why.split())) + rows, encoding="utf-8")
     draft.replace(path)
 
 

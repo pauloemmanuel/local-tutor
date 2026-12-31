@@ -160,7 +160,7 @@ Lost? Ask for the explanation in Portuguese.
 
 ### Fix the sounds that give you away
 
-Read a sentence aloud. The app marks only the letters with a sound that Brazilian speakers often change, and tells you what to do with your mouth. When it is not sure, it asks for one more try.
+Read a sentence aloud. The app marks only the letters with a sound that Brazilian speakers often change, and tells you what to do with your mouth. When it is not sure, it asks for one more try. You can also hear your own recording and compare it with the teacher.
 
 Ten groups of sounds, from *think* to the extra "ee" in *Facebook*.
 
@@ -320,7 +320,8 @@ After the download, your voice, your texts and your progress stay on your Mac.
 
 | What | Where it stays |
 | --- | --- |
-| Voice in the app | In memory only. It is never written to disk |
+| Voice in the app | In memory only, unless you turn on "Keep my last practice" |
+| Your last pronunciation practice (off by default) | `~/english/last-practice`. A new practice replaces it, and turning it off deletes it |
 | Mistakes, sounds, notes, level, scores | Markdown files in `~/english` that you can read, edit and delete |
 | Lessons written for you | `~/english/course` and `~/english/lessons` |
 | The open conversation and an unfinished level test | The storage of your browser, on this Mac |
@@ -328,7 +329,7 @@ After the download, your voice, your texts and your progress stay on your Mac.
 The server accepts only this computer and refuses requests from other websites. The internet is needed to install, to download the models and to update.
 
 <details>
-<summary><b>All the files, and one exception for recordings</b></summary>
+<summary><b>All the files, and the terminal practice</b></summary>
 <br>
 
 In `~/english`: `mistakes.md`, `pronunciation.md`, `notes.md`, `level.md`, `completed.md`, `last-test.json`, `lessons/` and `course/`. Delete a line in `notes.md` and the teacher forgets it.

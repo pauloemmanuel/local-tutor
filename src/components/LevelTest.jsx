@@ -3,6 +3,7 @@ import { ArrowRight, Volume2 } from 'lucide-react';
 import { api } from '../services/api';
 import { clock, useAudioRecorder } from '../hooks/useAudioRecorder';
 import { Teacher } from './art';
+import { HearYourself } from './HearYourself';
 import TeacherLine from './TeacherLine';
 import { Button, Meter, MicButton, Panel, SKILLS, Steps, Working } from './ui';
 
@@ -36,7 +37,7 @@ export const unfinished = () => {
 };
 
 /** The full level test: questions, writing, pronunciation and a spoken interview. It can be taken again with other questions. */
-export default function LevelTest({ again, active = true, onClose, onError }) {
+export default function LevelTest({ again, tests = 0, active = true, onClose, onError }) {
   const [t, setT] = useState(saved);
   const [work, setWork] = useState('');
   const [heard, setHeard] = useState({}); // text: how many times it really played
@@ -48,6 +49,7 @@ export default function LevelTest({ again, active = true, onClose, onError }) {
   const [teacher, setTeacher] = useState(null);
   const { test } = t;
   const heading = useRef(null);
+  const reads = useRef([]); // the sentences read aloud, to hear after the result. Only in memory
   const moved = useRef(false);
   const go = (fields) => { moved.current = true; setNote(''); setT((old) => ({ ...old, ...fields })); };
   useEffect(() => { localStorage.setItem(KEY, JSON.stringify(t)); }, [t]);
@@ -59,6 +61,19 @@ export default function LevelTest({ again, active = true, onClose, onError }) {
   useEffect(() => () => api.silence(), []);
   const testing = active && t.part !== 'intro' && !result;
   useEffect(() => (testing ? api.doing('test') : undefined), [testing]);
+
+  // Another tab saved a level after this test was opened: it is old. A test that started after that level goes on.
+  const [opened] = useState(tests);
+  const old = !work && !result && tests > (t.test ? t.test.tests ?? opened : opened);
+  useEffect(() => {
+    if (!old) return;
+    api.silence();
+    try {
+      const kept = JSON.parse(localStorage.getItem(KEY));
+      if (!kept?.test || (kept.test.tests ?? opened) < tests) localStorage.removeItem(KEY); // the other tab may have a new test there
+    } catch { /* nothing is saved */ }
+    onClose();
+  }, [old]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const attempt = async (label, job) => {
     setWork(label);
@@ -148,6 +163,7 @@ export default function LevelTest({ again, active = true, onClose, onError }) {
         setNote(`I could not judge that one: ${reasons.join('; ')}. Read it once more.`);
         return;
       }
+      reads.current.push({ text: sentence, blob });
       const sounds = [...t.sounds, findings.length];
       go(t.at + 1 < test.read.length ? { sounds, at: t.at + 1 } : { sounds, part: 'speak', at: 0 });
     } else {
@@ -182,6 +198,15 @@ export default function LevelTest({ again, active = true, onClose, onError }) {
         </dl>
         {result.writing && <p><strong>Writing:</strong> {result.writing}</p>}
         {result.speaking && <p><strong>Speaking:</strong> {result.speaking}{result.pace ? ` You spoke about ${result.pace} words per minute.` : ''}</p>}
+        {reads.current.length > 0 && (
+          <section aria-labelledby="reads">
+            <h3 id="reads" className="text-xl font-extrabold">Your pronunciation</h3>
+            <ul className="divide-y divide-line">
+              {reads.current.map(({ text, blob }) => <li key={text} className="py-3"><span className="block text-lg">{text}</span><span className="-ml-3 block"><HearYourself blob={blob} text={text} /></span></li>)}
+            </ul>
+            <p className="text-sm text-soft">Your recording stays in this page and is not saved.</p>
+          </section>
+        )}
         <Button size="lg" onClick={onClose}>Go to my lessons<ArrowRight className="h-5 w-5" /></Button>
       </Frame>
     );

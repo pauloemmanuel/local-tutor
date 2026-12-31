@@ -41,6 +41,7 @@ const sounds = new Map(); // made before they are needed. Only in memory
 let plan = 0;
 const soundOf = (text, { who = 'teacher' } = {}) => JSON.stringify([text, who]);
 const SLOW = 0.8; // the finished sound, stretched: a voice that speaks slowly adds sounds that are not there
+let context = null; // to play only one word of a recording
 let turn = 0; // the newest say() or silence() wins, even while a voice is still being prepared
 
 export const api = {
@@ -72,7 +73,12 @@ export const api = {
   correct: (text, options = {}) => post('correct', { text, ...options }),
   explain: (text) => post('explain', { text }),
   transcribe: (blob, portuguese = false) => upload('transcribe', blob, { portuguese }),
-  pronounce: (blob, text, lesson = '') => upload('pronounce', blob, { text, lesson }),
+  pronounce: (blob, text, lesson = '', practice = '') => upload('pronounce', blob, { text, lesson, practice }),
+  /** The recordings of the last practice on the disk: off until the student turns it on. */
+  practice: () => json('practice'),
+  keepPractice: (on) => post('practice', { on }),
+  clearPractice: () => post('practice/clear', {}),
+  saidRight: (id, position, right) => post('practice/right', { id, position, right }),
   logPronunciation: (items) => post('pronunciation', items),
   lesson: (name) => json(`lessons/${encodeURIComponent(name)}`),
   createLesson: (topic) => post('lessons', { topic }),
@@ -80,7 +86,7 @@ export const api = {
   completeLesson: (id, scores) => post(`course/${encodeURIComponent(id)}/complete`, scores),
   drawTest: () => json('test'),
   finishTest: (body) => post('test', body),
-  check: (question, expected, answer) => post('check', { question, expected, answer }),
+  check: (question, expected, answer, why = '') => post('check', { question, expected, answer, why }),
   /** The voice for a text, ready to play. */
   voice: async (text, { who = 'teacher', inside = false, ahead = false } = {}) => (await request('say', {
     method: 'POST',
@@ -122,6 +128,33 @@ export const api = {
   silence: () => {
     turn += 1;
     player?.pause();
+  },
+  /** The student's own recording, from the memory of this page. `span`: only from here to there, in seconds. */
+  hear: async (blob, span) => {
+    api.silence();
+    if (!span) return api.play(blob);
+    const mine = turn;
+    context = context || new AudioContext();
+    await context.resume();
+    const sound = await context.decodeAudioData(await blob.arrayBuffer());
+    if (mine !== turn) return false;
+    const source = context.createBufferSource();
+    source.buffer = sound;
+    source.connect(context.destination);
+    player = { pause: () => source.stop() };
+    await new Promise((resolve) => {
+      source.onended = resolve;
+      source.start(0, span[0], span[1] - span[0]);
+    });
+    return true;
+  },
+  /** The teacher, and then the student. */
+  compare: async (text, blob, span) => {
+    const teacher = api.say(text);
+    const mine = turn;
+    await teacher;
+    await new Promise((resolve) => { setTimeout(resolve, 250); });
+    return mine === turn && api.hear(blob, span);
   },
   /** `onPlay` is called when the sound is ready and starts. */
   say: async (text, { onPlay, slow, ...options } = {}) => {

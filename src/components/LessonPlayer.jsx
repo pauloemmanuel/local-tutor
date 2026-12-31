@@ -4,10 +4,12 @@ import { api } from '../services/api';
 import { useAudioRecorder } from '../hooks/useAudioRecorder';
 import { useConversation } from '../hooks/useConversation';
 import { Teacher } from './art';
+import { MyTries } from './HearYourself';
 import { Feedback, JudgedSentence } from './Judged';
 import LessonPicture from './picture';
+import Written from './Written';
 import { CallBar, Messages, Stage } from './Conversation';
-import { Button, Input, Listen, Meter, MicButton, Notice, Panel, SKILLS, Steps, Working } from './ui';
+import { Button, Listen, Meter, MicButton, Notice, Panel, SKILLS, Steps, Working } from './ui';
 
 const STEPS = ['listen', 'words', 'grammar', 'speak', 'talk'];
 const TURNS = 4;
@@ -45,30 +47,16 @@ function Choices({ options, answer, onAnswer }) {
   );
 }
 
-function Review({ items, onDone }) {
+function Review({ items, onDone, onError }) {
   const [at, setAt] = useState(0);
-  const [text, setText] = useState('');
-  const [result, setResult] = useState(null);
   const item = items[at];
-  const next = () => {
-    if (at + 1 === items.length) return onDone();
-    setAt(at + 1);
-    setText('');
-    return setResult(null);
-  };
   return (
-    <form onSubmit={(e) => { e.preventDefault(); if (result === null) setResult(bare(text) === bare(item.correct)); else next(); }}>
+    <div>
       <Title sub="Warm up with a mistake you made before. Write it the right way.">You said this</Title>
       <p className="mb-6 text-2xl text-bad">{item.wrote}</p>
-      <Input key={at} autoFocus value={text} readOnly={result !== null} aria-label="The right way" onChange={(e) => setText(e.target.value)} />
-      {result !== null && (
-        <div className="mt-4"><Notice tone={result ? 'good' : 'warn'}><strong>{item.correct}</strong> <span className="block">{item.why}</span></Notice></div>
-      )}
-      <div className="mt-6 flex gap-3">
-        <Button type="submit" size="lg" disabled={!text.trim()}>{result === null ? 'Check' : 'Continue'}</Button>
-        <Button variant="ghost" onClick={onDone}>Skip the warm-up</Button>
-      </div>
-    </form>
+      <Written key={at} question={`Fix: ${item.wrote}`} expected={item.correct} why={item.why} label="The right way" onError={onError}
+        onDone={() => (at + 1 === items.length ? onDone() : setAt(at + 1))} extra={<Button variant="ghost" onClick={onDone}>Skip the warm-up</Button>} />
+    </div>
   );
 }
 
@@ -193,10 +181,7 @@ function WordsStep({ lesson, onScore }) {
 function GrammarStep({ lesson, onScore, onError }) {
   const { grammar } = lesson;
   const [at, setAt] = useState(-1);
-  const [text, setText] = useState('');
-  const [result, setResult] = useState(null);
-  const [checking, setChecking] = useState(false);
-  const [right, setRight] = useState(0);
+  const points = useRef([]);
   const exercise = grammar.exercises[at];
 
   if (at < 0) {
@@ -217,40 +202,18 @@ function GrammarStep({ lesson, onScore, onError }) {
     );
   }
   const [kind, ...rest] = exercise.question.split(': ');
-  const submit = async (e) => {
-    e.preventDefault();
-    if (result) {
-      if (at + 1 === grammar.exercises.length) return onScore(percent(right, grammar.exercises.length));
-      setAt(at + 1);
-      setText('');
-      return setResult(null);
-    }
-    setChecking(true);
-    onError('');
-    try {
-      const checked = await api.check(exercise.question, exercise.answer, text);
-      setResult(checked);
-      if (checked.right) setRight(right + 1);
-    } catch (error) {
-      onError(error.message);
-    }
-    return setChecking(false);
+  const next = (score) => {
+    if (score !== null) points.current.push(score); // null: a doubt changes nothing
+    if (at + 1 < grammar.exercises.length) return setAt(at + 1);
+    const total = points.current.reduce((a, b) => a + b, 0);
+    return onScore(points.current.length ? percent(total, points.current.length) : null);
   };
   return (
-    <form onSubmit={submit}>
+    <div>
       <p className="mb-2 text-soft">{at + 1} of {grammar.exercises.length}. {kind === 'Fix' ? 'Correct this sentence.' : 'Say this in English.'}</p>
       <h2 className="mb-6 text-2xl font-bold" lang={kind === 'Fix' ? 'en' : 'pt-BR'}>{rest.join(': ')}</h2>
-      <Input key={at} autoFocus autoComplete="off" value={text} readOnly={Boolean(result) || checking} aria-label="Your answer" onChange={(e) => setText(e.target.value)} />
-      <div className="my-4 min-h-[88px]" aria-live="polite">
-        {checking && <Working>Checking…</Working>}
-        {result && (
-          <Notice tone={result.right ? 'good' : 'warn'}>
-            {result.right ? <>Correct. <Listen text={text} /></> : <>One good answer: <strong>{exercise.answer}</strong> <Listen text={exercise.answer} /><span className="block">{result.note}</span></>}
-          </Notice>
-        )}
-      </div>
-      <Button type="submit" size="lg" skill="grammar" disabled={!text.trim() || checking}>{result ? 'Continue' : 'Check'}</Button>
-    </form>
+      <Written key={at} question={exercise.question} expected={exercise.answer} label="Your answer" skill="grammar" onError={onError} onDone={next} />
+    </div>
   );
 }
 
@@ -265,6 +228,7 @@ function SpeakStep({ lesson, onScore, onError }) {
   const [best, setBest] = useState({});
   const [last, setLast] = useState(null);
   const [before, setBefore] = useState(null);
+  const [blobs, setBlobs] = useState([]); // the student's recordings of this sentence, only in memory
   const [work, setWork] = useState(false);
   const mic = useAudioRecorder(async (blob) => {
     setWork(true);
@@ -272,7 +236,8 @@ function SpeakStep({ lesson, onScore, onError }) {
     try {
       const result = await api.pronounce(blob, lines[at], lesson.id);
       if (last && !last.reasons.length) setBefore(last);
-      setLast(result);
+      setLast({ ...result, blob });
+      setBlobs((all) => [...all, blob]);
       if (!result.reasons.length) {
         const score = Math.max(0, 100 - 35 * result.findings.length);
         setBest((b) => ({ ...b, [at]: Math.max(b[at] ?? 0, score) }));
@@ -285,8 +250,10 @@ function SpeakStep({ lesson, onScore, onError }) {
   const done = Object.values(best);
   const next = () => {
     if (at + 1 === lines.length) return onScore(percent(done.reduce((a, b) => a + b, 0), done.length * 100));
+    api.silence();
     setLast(null);
     setBefore(null);
+    setBlobs([]);
     return setAt(at + 1);
   };
   return (
@@ -303,7 +270,8 @@ function SpeakStep({ lesson, onScore, onError }) {
       <div className="space-y-3 text-left" aria-live="polite">
         {last?.reasons.length > 0 && <Notice tone="warn">I could not judge that one: {last.reasons.join('; ')}. Try again.</Notice>}
         {last && !last.reasons.length && !last.findings.length && !last.unsure.length && <Notice tone="good">I found no mistake in the sounds I check.</Notice>}
-        {last && !work && <Feedback text={lines[at]} result={last} before={before} />}
+        {last && !work && <Feedback text={lines[at]} result={last} before={before} blob={last.blob} disabled={mic.isRecording} />}
+        {!work && <MyTries blobs={blobs} text={lines[at]} disabled={mic.isRecording} />}
       </div>
       {best[at] !== undefined && !work && !mic.isRecording && (
         <div className="mt-6"><Button size="lg" skill="speak" onClick={next}>Continue<ArrowRight className="h-5 w-5" /></Button></div>
@@ -443,7 +411,9 @@ export default function LessonPlayer({ id, active, onClose, onError }) {
       try { saved = JSON.parse(localStorage.getItem(key)) || {}; } catch { /* start again */ }
       setStep(Math.min(saved.step || 0, STEPS.length));
       setScores(saved.scores || {});
-      setWarm(!saved.step && l.review.length > 0);
+      const review = !saved.step && l.review.length > 0;
+      setWarm(review);
+      if (review || ((saved.step || 0) <= STEPS.indexOf('grammar') && l.grammar.exercises.length)) api.ready('teacher'); // it checks the written answers
       setLesson(l);
     }).catch((e) => { onError(e.message); onClose(); });
     return () => { current = false; api.silence(); };
@@ -484,7 +454,7 @@ export default function LessonPlayer({ id, active, onClose, onError }) {
         <Steps label="Lesson steps" at={step} items={STEPS.map((s, i) => ({ id: s, label: SKILLS[s].label, tone: s, skipped: i < step && scores[s] == null }))} />
       </div>
       <Panel className="p-5 md:p-10">
-        {warm && <Review items={lesson.review} onDone={() => setWarm(false)} />}
+        {warm && <Review items={lesson.review} onDone={() => { onError(''); setWarm(false); }} onError={onError} />}
         {!warm && Step && <Step key={name} lesson={lesson} active={active} onScore={finish} onError={onError} />}
         {!warm && !Step && (skipped
           ? <div className="space-y-4"><Notice tone="info">You skipped every step, so there is nothing to save.</Notice><Button onClick={() => { localStorage.removeItem(key); setStep(0); }}>Start again</Button></div>
